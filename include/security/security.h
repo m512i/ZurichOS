@@ -99,6 +99,7 @@ void security_disable_smap_temporarily(void);
 void security_restore_smap(void);
 
 /* Stack canary */
+extern uint32_t __stack_chk_guard;
 void security_init_stack_canary(void);
 void __stack_chk_fail(void);
 

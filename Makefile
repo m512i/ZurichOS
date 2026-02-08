@@ -41,7 +41,7 @@ CFLAGS := -ffreestanding \
           -nostdlib \
           -nostdinc \
           -fno-builtin \
-          -fno-stack-protector \
+          -fstack-protector \
           -fno-pic \
           -m32 \
           -march=i686 \

@@ -14,6 +14,7 @@
 #include <apic/lapic.h>
 #include <arch/x86/idt.h>
 #include <sync/spinlock.h>
+#include <security/security.h>
 #include <string.h>
 
 #define MAX_TASKS 64
@@ -203,6 +204,7 @@ void scheduler_init(void)
     kernel_task->cpu_time = 0;
     kernel_task->cpu_affinity = CPU_AFFINITY_NONE;
     kernel_task->last_cpu = 0;
+    kernel_task->stack_canary = __stack_chk_guard;
     kernel_task->next = NULL;
     
     current_task = kernel_task;
@@ -260,6 +262,7 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
     task->wake_time = 0;
     task->cpu_affinity = CPU_AFFINITY_NONE;
     task->last_cpu = smp_get_cpu_id();
+    task->stack_canary = __stack_chk_guard ^ task->tid;
     task->next = NULL;
     
     uint32_t *sp = (uint32_t *)((uint32_t)stack + stack_size);

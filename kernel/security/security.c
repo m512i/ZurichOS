@@ -5,6 +5,10 @@
 #include <security/security.h>
 #include <kernel/kernel.h>
 #include <drivers/serial.h>
+#include <drivers/pit.h>
+#include <drivers/rtc.h>
+#include <drivers/pci.h>
+#include <mm/pmm.h>
 #include <fs/vfs.h>
 #include <fs/ramfs.h>
 #include <string.h>
@@ -110,24 +114,109 @@ void security_restore_smap(void)
 }
 
 
-void security_init_stack_canary(void)
+/* FNV-1a 32-bit hash */
+static uint32_t fnv1a_mix(uint32_t hash, uint32_t val)
 {
-    uint32_t lo, hi;
-    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
-    
-    __stack_chk_guard = lo ^ hi ^ 0xDEADBEEF;
-    
-    if (__stack_chk_guard == 0) {
-        __stack_chk_guard = 0xCAFEBABE;
+    uint8_t *bytes = (uint8_t *)&val;
+    for (int i = 0; i < 4; i++) {
+        hash ^= bytes[i];
+        hash *= 0x01000193; 
     }
-    
-    serial_puts("[SECURITY] Stack canary initialized\n");
+    return hash;
 }
 
-void __stack_chk_fail(void)
+void security_init_stack_canary(void)
 {
-    serial_puts("[SECURITY] *** STACK SMASHING DETECTED ***\n");
-    __asm__ volatile("cli; hlt");
+    uint32_t entropy = 0x811C9DC5; 
+
+    uint32_t tsc_lo, tsc_hi;
+    __asm__ volatile("rdtsc" : "=a"(tsc_lo), "=d"(tsc_hi));
+    entropy = fnv1a_mix(entropy, tsc_lo);
+    entropy = fnv1a_mix(entropy, tsc_hi);
+
+    entropy = fnv1a_mix(entropy, (uint32_t)pit_get_ticks());
+
+    rtc_time_t rtc;
+    rtc_get_time(&rtc);
+    entropy = fnv1a_mix(entropy, rtc.second | (rtc.minute << 8) |
+                                 (rtc.hour << 16) | (rtc.day << 24));
+    entropy = fnv1a_mix(entropy, rtc.month | (rtc.year << 8));
+
+    uint32_t pci_count = pci_get_device_count();
+    entropy = fnv1a_mix(entropy, pci_count);
+    for (uint32_t i = 0; i < pci_count && i < 8; i++) {
+        pci_device_t *dev = pci_get_device(i);
+        if (dev) {
+            entropy = fnv1a_mix(entropy, dev->vendor_id | ((uint32_t)dev->device_id << 16));
+            entropy = fnv1a_mix(entropy, dev->bar[0]);
+        }
+    }
+
+    entropy = fnv1a_mix(entropy, pmm_get_free_memory());
+    entropy = fnv1a_mix(entropy, pmm_get_used_memory());
+
+    uint32_t esp_val;
+    __asm__ volatile("mov %%esp, %0" : "=r"(esp_val));
+    entropy = fnv1a_mix(entropy, esp_val);
+
+    __asm__ volatile("rdtsc" : "=a"(tsc_lo), "=d"(tsc_hi));
+    entropy = fnv1a_mix(entropy, tsc_lo);
+
+    outb(0x70, 0x00); 
+    entropy = fnv1a_mix(entropy, inb(0x71));
+    outb(0x70, 0x02); 
+    entropy = fnv1a_mix(entropy, inb(0x71));
+
+    entropy ^= (entropy >> 16);
+    entropy *= 0x45D9F3B;
+    entropy ^= (entropy >> 16);
+
+    if (entropy == 0)
+        entropy = 0xCAFEBABE;
+
+    __stack_chk_guard = entropy;
+
+    serial_puts("[SECURITY] Stack canary initialized (8 entropy sources)\n");
+}
+
+static void serial_put_hex(uint32_t val)
+{
+    char hex[9];
+    for (int i = 7; i >= 0; i--) {
+        int nibble = val & 0xF;
+        hex[i] = nibble < 10 ? '0' + nibble : 'A' + nibble - 10;
+        val >>= 4;
+    }
+    hex[8] = '\0';
+    serial_puts(hex);
+}
+
+void __attribute__((noreturn)) __stack_chk_fail(void)
+{
+    /* Disable interrupts immediately to prevent further corruption */
+    __asm__ volatile("cli");
+
+    serial_puts("\n[SECURITY] *** STACK SMASHING DETECTED ***\n");
+
+    /* Capture the return address (caller that failed the check) */
+    uint32_t eip_val;
+    __asm__ volatile("mov 4(%%ebp), %0" : "=r"(eip_val));
+    serial_puts("[SECURITY] Faulting EIP: 0x");
+    serial_put_hex(eip_val);
+    serial_puts("\n");
+
+    uint32_t esp_val;
+    __asm__ volatile("mov %%esp, %0" : "=r"(esp_val));
+    serial_puts("[SECURITY] ESP: 0x");
+    serial_put_hex(esp_val);
+    serial_puts("\n");
+
+    serial_puts("[SECURITY] Expected canary: 0x");
+    serial_put_hex(__stack_chk_guard);
+    serial_puts("\n");
+
+    serial_puts("[SECURITY] System halted.\n");
+    __asm__ volatile("hlt");
     while(1);
 }
 

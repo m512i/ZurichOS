@@ -40,6 +40,8 @@ typedef struct task {
     uint32_t cpu_affinity;              
     uint32_t last_cpu;                  
     
+    uint32_t stack_canary;              
+    
     struct task *next;
 } task_t;
 
