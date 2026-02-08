@@ -169,6 +169,12 @@ idt_flush:
     lidt [eax]         
     ret
 
+; IPI stubs for SMP (vectors 0xF0-0xF3)
+IRQ 240, 240    ; IPI Reschedule (0xF0)
+IRQ 241, 241    ; IPI TLB shootdown (0xF1)
+IRQ 242, 242    ; IPI Halt (0xF2)
+IRQ 243, 243    ; IPI Function call (0xF3)
+
 global isr128
 isr128:
     push dword 0        

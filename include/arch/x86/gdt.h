@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#define SMP_MAX_CPUS 16
+
 /* GDT Segment Selectors */
 #define GDT_NULL_SEGMENT        0x00
 #define GDT_KERNEL_CODE_SEGMENT 0x08    /* Ring 0 code */
@@ -13,9 +15,13 @@
 #define GDT_SERVICE_DATA_SEGMENT 0x30   /* Ring 2 data (services) */
 #define GDT_USER_CODE_SEGMENT   0x38    /* Ring 3 code (user) */
 #define GDT_USER_DATA_SEGMENT   0x40    /* Ring 3 data (user) */
-#define GDT_TSS_SEGMENT         0x48
+#define GDT_TSS_SEGMENT         0x48    /* BSP TSS (CPU 0) */
 
-#define GDT_ENTRIES 10
+/* Per-CPU TSS selectors: TSS_SEL(cpu) = 0x48 + cpu*8 */
+#define GDT_TSS_BASE_INDEX      9       /* GDT index of first TSS (CPU 0) */
+#define GDT_TSS_SEL(cpu)        ((GDT_TSS_BASE_INDEX + (cpu)) * 8)
+
+#define GDT_ENTRIES (10 + SMP_MAX_CPUS)
 
 /* Ring levels */
 #define RING_KERNEL     0
@@ -69,11 +75,19 @@ typedef struct tss_entry {
 
 void gdt_init(void);
 void gdt_set_kernel_stack(uint32_t stack);
+void gdt_set_kernel_stack_cpu(uint32_t cpu_id, uint32_t stack);
+void gdt_get_ptr_values(uint16_t *limit, uint32_t *base);
 void tss_set_ring1_stack(uint32_t esp1, uint16_t ss1);
 tss_entry_t *tss_get_entry(void);
+tss_entry_t *tss_get_entry_cpu(uint32_t cpu_id);
 uint8_t *tss_get_iopb(void);
+uint8_t *tss_get_iopb_cpu(uint32_t cpu_id);
 void tss_set_iopb(const uint8_t *iopb, uint32_t size);
 void tss_clear_iopb(void);
 void tss_deny_all_iopb(void);
+
+void gdt_init_cpu_tss(uint32_t cpu_id, uint32_t esp0);
+uint16_t gdt_get_tss_selector(uint32_t cpu_id);
+void tss_flush_selector(uint16_t selector);
 
 #endif

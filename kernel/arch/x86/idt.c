@@ -239,6 +239,12 @@ void idt_set_handler(uint8_t num, uint32_t handler, uint16_t sel, uint8_t flags)
     idt_set_gate(num, handler, sel, flags);
 }
 
+void idt_get_ptr_values(uint16_t *limit, uint32_t *base)
+{
+    *limit = idt_ptr.limit;
+    *base = idt_ptr.base;
+}
+
 void register_interrupt_handler(uint8_t n, interrupt_handler_t handler)
 {
     interrupt_handlers[n] = handler;

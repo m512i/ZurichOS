@@ -11,11 +11,14 @@
 
 /* Combined TSS + IOPB structure - must be contiguous in memory.
  * The CPU locates the IOPB at tss_base + iomap_base. */
-static struct {
+typedef struct {
     tss_entry_t tss;
     uint8_t     iopb[TSS_IOPB_SIZE];
     uint8_t     iopb_end;   /* Must be 0xFF - marks end of IOPB */
-} __attribute__((packed, aligned(16))) tss_block;
+} __attribute__((packed, aligned(16))) tss_block_t;
+
+/* Per-CPU TSS blocks */
+static tss_block_t tss_blocks[SMP_MAX_CPUS];
 
 static gdt_entry_t gdt_entries[GDT_ENTRIES];
 static gdt_ptr_t gdt_ptr;
@@ -36,21 +39,22 @@ static void gdt_set_gate(int32_t num, uint32_t base, uint32_t limit, uint8_t acc
     gdt_entries[num].access = access;
 }
 
-static void write_tss(int32_t num, uint16_t ss0, uint32_t esp0)
+static void write_tss(int32_t num, uint32_t cpu_id, uint16_t ss0, uint32_t esp0)
 {
-    uint32_t base = (uint32_t)&tss_block;
-    uint32_t limit = sizeof(tss_block) - 1;
+    tss_block_t *block = &tss_blocks[cpu_id];
+    uint32_t base = (uint32_t)block;
+    uint32_t limit = sizeof(tss_block_t) - 1;
 
     gdt_set_gate(num, base, limit, 0xE9, 0x00);
 
-    memset(&tss_block, 0, sizeof(tss_block));
+    memset(block, 0, sizeof(tss_block_t));
 
-    tss_block.tss.ss0 = ss0;
-    tss_block.tss.esp0 = esp0;
-    tss_block.tss.iomap_base = (uint16_t)((uint32_t)&tss_block.iopb - (uint32_t)&tss_block);
+    block->tss.ss0 = ss0;
+    block->tss.esp0 = esp0;
+    block->tss.iomap_base = (uint16_t)((uint32_t)&block->iopb - (uint32_t)block);
 
-    memset(tss_block.iopb, 0xFF, TSS_IOPB_SIZE);
-    tss_block.iopb_end = 0xFF;
+    memset(block->iopb, 0xFF, TSS_IOPB_SIZE);
+    block->iopb_end = 0xFF;
 }
 
 void gdt_init(void)
@@ -85,7 +89,8 @@ void gdt_init(void)
     /* Ring 3 - User data segment: base=0, limit=4GB, DPL=3 */
     gdt_set_gate(8, 0, 0xFFFFFFFF, 0xF2, 0xCF);  /* 0xF2 = 1111 0010 */
     
-    write_tss(9, GDT_KERNEL_DATA_SEGMENT, 0);
+    /* BSP TSS at GDT index 9 (selector 0x48) = CPU 0 */
+    write_tss(GDT_TSS_BASE_INDEX, 0, GDT_KERNEL_DATA_SEGMENT, 0);
 
     gdt_flush((uint32_t)&gdt_ptr);
     tss_flush();
@@ -93,39 +98,80 @@ void gdt_init(void)
 
 void gdt_set_kernel_stack(uint32_t stack)
 {
-    tss_block.tss.esp0 = stack;
+    tss_blocks[0].tss.esp0 = stack;
+}
+
+void gdt_set_kernel_stack_cpu(uint32_t cpu_id, uint32_t stack)
+{
+    if (cpu_id >= SMP_MAX_CPUS) return;
+    tss_blocks[cpu_id].tss.esp0 = stack;
 }
 
 void tss_set_ring1_stack(uint32_t esp1, uint16_t ss1)
 {
-    tss_block.tss.esp1 = esp1;
-    tss_block.tss.ss1 = ss1;
+    tss_blocks[0].tss.esp1 = esp1;
+    tss_blocks[0].tss.ss1 = ss1;
 }
 
 tss_entry_t *tss_get_entry(void)
 {
-    return &tss_block.tss;
+    return &tss_blocks[0].tss;
+}
+
+tss_entry_t *tss_get_entry_cpu(uint32_t cpu_id)
+{
+    if (cpu_id >= SMP_MAX_CPUS) return &tss_blocks[0].tss;
+    return &tss_blocks[cpu_id].tss;
 }
 
 uint8_t *tss_get_iopb(void)
 {
-    return tss_block.iopb;
+    return tss_blocks[0].iopb;
+}
+
+uint8_t *tss_get_iopb_cpu(uint32_t cpu_id)
+{
+    if (cpu_id >= SMP_MAX_CPUS) return tss_blocks[0].iopb;
+    return tss_blocks[cpu_id].iopb;
 }
 
 void tss_set_iopb(const uint8_t *iopb, uint32_t size)
 {
     if (size > TSS_IOPB_SIZE) size = TSS_IOPB_SIZE;
     for (uint32_t i = 0; i < size; i++) {
-        tss_block.iopb[i] = iopb[i];
+        tss_blocks[0].iopb[i] = iopb[i];
     }
 }
 
 void tss_clear_iopb(void)
 {
-    memset(tss_block.iopb, 0x00, TSS_IOPB_SIZE);
+    memset(tss_blocks[0].iopb, 0x00, TSS_IOPB_SIZE);
 }
 
 void tss_deny_all_iopb(void)
 {
-    memset(tss_block.iopb, 0xFF, TSS_IOPB_SIZE);
+    memset(tss_blocks[0].iopb, 0xFF, TSS_IOPB_SIZE);
+}
+
+void gdt_init_cpu_tss(uint32_t cpu_id, uint32_t esp0)
+{
+    if (cpu_id >= SMP_MAX_CPUS) return;
+    uint32_t gdt_index = GDT_TSS_BASE_INDEX + cpu_id;
+    write_tss(gdt_index, cpu_id, GDT_KERNEL_DATA_SEGMENT, esp0);
+}
+
+uint16_t gdt_get_tss_selector(uint32_t cpu_id)
+{
+    return (uint16_t)GDT_TSS_SEL(cpu_id);
+}
+
+void tss_flush_selector(uint16_t selector)
+{
+    __asm__ volatile("ltr %0" : : "r"(selector));
+}
+
+void gdt_get_ptr_values(uint16_t *limit, uint32_t *base)
+{
+    *limit = gdt_ptr.limit;
+    *base = gdt_ptr.base;
 }

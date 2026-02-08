@@ -25,6 +25,7 @@ static const command_category_t categories[] = {
     {"debug",   "Debug commands (panic, vga, beep, synctest, etc.)"},
     {"net",     "Network commands (netinit, ifconfig, ping, etc.)"},
     {"security", "Security commands (users, groups, aslr, etc.)"},
+    {"audio",    "Audio commands (wavplay, beep, play)"},
     {"shell",    "Shell builtins (export, env, jobs, history, etc.)"},
     {"utils",    "Core utilities (grep, find, wc, head, tail, sort, etc.)"},
     {NULL, NULL}
@@ -40,6 +41,8 @@ static shell_command_t general_commands[] = {
     {"exit",     "Exit shell (same as halt)",         cmd_exit},
     {"halt",     "Halt the system",                   cmd_halt},
     {"reboot",   "Reboot the system",                 cmd_reboot},
+    {"neofetch", "System info with ASCII art",         cmd_neofetch},
+    {"startx",   "Start the GUI desktop",              cmd_startx},
     {NULL, NULL, NULL}
 };
 
@@ -108,14 +111,20 @@ static shell_command_t system_commands[] = {
 static shell_command_t debug_commands[] = {
     {"panic",      "Test kernel panic handler",         cmd_panic},
     {"vga",        "Write to VGA buffer directly",      cmd_vga},
-    {"beep",       "Play a beep: beep [freq] [ms]",     cmd_beep},
-    {"play",       "Play a tune",                       cmd_play},
     {"synctest",   "Test mutex/semaphore blocking",     cmd_synctest},
     {"pritest",    "Test priority inheritance",         cmd_pritest},
     {"cvtest",     "Test condition variables",          cmd_cvtest},
     {"rwtest",     "Test read-write locks",             cmd_rwtest},
     {"asserttest", "Test ASSERT macro (will halt)",     cmd_asserttest},
     {"guardtest",  "Test memory guard detection",       cmd_guardtest},
+    {"smptest",    "Test SMP multi-core support",       cmd_smptest},
+    {NULL, NULL, NULL}
+};
+
+static shell_command_t audio_commands[] = {
+    {"wavplay",    "Play WAV file: wavplay <file.wav>",  cmd_wavplay},
+    {"beep",       "Play a beep: beep [freq] [ms]",     cmd_beep},
+    {"play",       "Play a tune",                       cmd_play},
     {NULL, NULL, NULL}
 };
 
@@ -181,6 +190,8 @@ shell_command_t shell_commands[] = {
     {"exit",     "Exit shell (same as halt)",         cmd_exit},
     {"halt",     "Halt the system",                   cmd_halt},
     {"reboot",   "Reboot the system",                 cmd_reboot},
+    {"neofetch", "System info with ASCII art",         cmd_neofetch},
+    {"startx",   "Start the GUI desktop",              cmd_startx},
     /* Filesystem */
     {"ls",       "List directory contents",           cmd_ls},
     {"cd",       "Change directory: cd <path>",       cmd_cd},
@@ -249,6 +260,9 @@ shell_command_t shell_commands[] = {
     {"rwtest",     "Test read-write locks",             cmd_rwtest},
     {"asserttest", "Test ASSERT macro (will halt)",     cmd_asserttest},
     {"guardtest",  "Test memory guard detection",       cmd_guardtest},
+    {"smptest",    "Test SMP multi-core support",       cmd_smptest},
+    /* Audio */
+    {"wavplay",    "Play WAV file: wavplay <file.wav>",  cmd_wavplay},
     /* Network */
     {"netinit",    "Initialize network stack",          cmd_netinit},
     {"ifconfig",   "Show/set IP config",                cmd_ifconfig},
@@ -330,6 +344,9 @@ void cmd_help(int argc, char **argv)
     } else if (strcmp(argv[1], "debug") == 0) {
         vga_puts("Debug Commands:\n");
         print_category_commands(debug_commands);
+    } else if (strcmp(argv[1], "audio") == 0) {
+        vga_puts("Audio Commands:\n");
+        print_category_commands(audio_commands);
     } else if (strcmp(argv[1], "net") == 0) {
         vga_puts("Network Commands:\n");
         print_category_commands(net_commands);
@@ -358,6 +375,8 @@ void cmd_help(int argc, char **argv)
         print_category_commands(system_commands);
         vga_puts("\n[Debug]\n");
         print_category_commands(debug_commands);
+        vga_puts("\n[Audio]\n");
+        print_category_commands(audio_commands);
         vga_puts("\n[Network]\n");
         print_category_commands(net_commands);
         vga_puts("\n[Security]\n");
@@ -369,6 +388,6 @@ void cmd_help(int argc, char **argv)
     } else {
         vga_puts("Unknown category: ");
         vga_puts(argv[1]);
-        vga_puts("\nAvailable categories: general, fs, mem, disk, process, system, debug, net, security, shell, utils\n");
+        vga_puts("\nAvailable categories: general, fs, mem, disk, process, system, debug, audio, net, security, shell, utils\n");
     }
 }

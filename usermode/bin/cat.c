@@ -1,47 +1,32 @@
-/* Cat Utility
- * Display file contents
- */
+/* cat - display file contents */
 
-#define SYS_EXIT    0
-#define SYS_READ    1
-#define SYS_WRITE   2
-#define SYS_OPEN    3
-#define SYS_CLOSE   4
+#include "../lib/libc/stdio.h"
+#include "../lib/libc/unistd.h"
 
-static inline int syscall0(int num)
+int main(int argc, char **argv)
 {
-    int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(num) : "memory");
-    return ret;
-}
+    if (argc < 2) {
+        /* No args: read from stdin and echo */
+        char buf[256];
+        int n;
+        while ((n = read(STDIN_FILENO, buf, sizeof(buf))) > 0) {
+            write(STDOUT_FILENO, buf, n);
+        }
+        return 0;
+    }
 
-static inline int syscall1(int num, int arg1)
-{
-    int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(num), "b"(arg1) : "memory");
-    return ret;
-}
-
-static inline int syscall3(int num, int arg1, int arg2, int arg3)
-{
-    int ret;
-    __asm__ volatile ("int $0x80" : "=a"(ret) : "a"(num), "b"(arg1), "c"(arg2), "d"(arg3) : "memory");
-    return ret;
-}
-
-static void print(const char *str)
-{
-    int len = 0;
-    while (str[len]) len++;
-    syscall3(SYS_WRITE, 1, (int)str, len);
-}
-
-void _start(void)
-{
-    /* For now, just print a message since we don't have command line args */
-    print("cat: Usage: cat <filename>\n");
-    print("      (Command line arguments not yet implemented)\n");
-    
-    syscall1(SYS_EXIT, 0);
-    while(1);
+    for (int i = 1; i < argc; i++) {
+        int fd = open(argv[i], 0);
+        if (fd < 0) {
+            printf("cat: %s: No such file\n", argv[i]);
+            continue;
+        }
+        char buf[512];
+        int n;
+        while ((n = read(fd, buf, sizeof(buf))) > 0) {
+            write(STDOUT_FILENO, buf, n);
+        }
+        close(fd);
+    }
+    return 0;
 }

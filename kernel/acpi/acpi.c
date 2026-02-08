@@ -13,6 +13,17 @@ static uint32_t lapic_addr = 0;
 static uint32_t ioapic_addr = 0;
 static uint8_t ioapic_id = 0;
 
+/* SMP CPU discovery */
+#define ACPI_MAX_CPUS 16
+typedef struct {
+    uint8_t apic_id;
+    uint8_t processor_id;
+    uint8_t enabled;
+} acpi_cpu_entry_t;
+
+static acpi_cpu_entry_t acpi_cpus[ACPI_MAX_CPUS];
+static uint32_t acpi_cpu_count = 0;
+
 static int acpi_checksum(void *table, size_t length)
 {
     uint8_t sum = 0;
@@ -121,7 +132,12 @@ static void acpi_parse_madt(acpi_madt_t *madt_table)
         switch (entry->type) {
             case MADT_ENTRY_LAPIC: {
                 acpi_madt_lapic_t *lapic = (acpi_madt_lapic_t *)entry;
-                (void)lapic; 
+                if ((lapic->flags & 0x01) && acpi_cpu_count < ACPI_MAX_CPUS) {
+                    acpi_cpus[acpi_cpu_count].apic_id = lapic->apic_id;
+                    acpi_cpus[acpi_cpu_count].processor_id = lapic->processor_id;
+                    acpi_cpus[acpi_cpu_count].enabled = 1;
+                    acpi_cpu_count++;
+                }
                 break;
             }
             
@@ -201,4 +217,16 @@ uint8_t acpi_get_ioapic_id(void)
 int acpi_is_available(void)
 {
     return rsdp != NULL;
+}
+
+uint32_t acpi_get_cpu_count(void)
+{
+    return acpi_cpu_count;
+}
+
+int acpi_get_cpu_apic_id(uint32_t index, uint8_t *apic_id)
+{
+    if (index >= acpi_cpu_count) return -1;
+    *apic_id = acpi_cpus[index].apic_id;
+    return 0;
 }

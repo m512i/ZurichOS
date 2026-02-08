@@ -24,6 +24,7 @@ static void pit_handler(registers_t *regs)
 static void lapic_timer_irq_handler(registers_t *regs)
 {
     (void)regs;
+    pit_ticks++;
     lapic_timer_handler();
     mouse_tick();
     scheduler_tick();

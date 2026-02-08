@@ -83,7 +83,8 @@ static void mouse_draw_cursor(int32_t x, int32_t y);
 static void mouse_vram_pre(void)
 {
     if (cursor_drawn) {
-        mouse_restore_under(drawn_x, drawn_y);
+        fb_dirty_mark(drawn_x, drawn_y, CURSOR_W, CURSOR_H);
+        fb_dirty_mark(state.x, state.y, CURSOR_W, CURSOR_H);
         cursor_drawn = 0;
     }
 }
@@ -317,17 +318,13 @@ static void mouse_process_packet(void)
     state.buttons = new_buttons;
     prev_buttons = new_buttons;
 
-    if (cursor_visible) {
-        if (cursor_drawn) {
-            mouse_restore_under(drawn_x, drawn_y);
-        }
-
-        mouse_save_under(state.x, state.y);
-        mouse_draw_cursor(state.x, state.y);
-
-        drawn_x = state.x;
-        drawn_y = state.y;
-        cursor_drawn = 1;
+    if (cursor_visible && (dx || dy)) {
+        fb_dirty_mark(
+            (drawn_x < state.x ? drawn_x : state.x),
+            (drawn_y < state.y ? drawn_y : state.y),
+            (drawn_x > state.x ? drawn_x : state.x) - (drawn_x < state.x ? drawn_x : state.x) + CURSOR_W,
+            (drawn_y > state.y ? drawn_y : state.y) - (drawn_y < state.y ? drawn_y : state.y) + CURSOR_H
+        );
     }
 }
 
@@ -428,6 +425,13 @@ void mouse_init(void)
     }
 
     serial_puts("[MOUSE] PS/2 mouse initialized\n");
+}
+
+void mouse_restore_vram_hooks(void)
+{
+    if (fb_is_available()) {
+        fb_set_vram_hooks(mouse_vram_pre, mouse_vram_post);
+    }
 }
 
 void mouse_set_event_callback(mouse_event_callback_t callback)

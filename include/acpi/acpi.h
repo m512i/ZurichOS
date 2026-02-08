@@ -81,4 +81,7 @@ uint32_t acpi_get_ioapic_addr(void);
 uint8_t acpi_get_ioapic_id(void);
 int acpi_is_available(void);
 
+uint32_t acpi_get_cpu_count(void);
+int acpi_get_cpu_apic_id(uint32_t index, uint8_t *apic_id);
+
 #endif 

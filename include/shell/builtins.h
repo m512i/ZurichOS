@@ -38,6 +38,7 @@ void cmd_beep(int argc, char **argv);
 void cmd_play(int argc, char **argv);
 void cmd_exit(int argc, char **argv);
 void cmd_vga(int argc, char **argv);
+void cmd_neofetch(int argc, char **argv);
 
 void cmd_ls(int argc, char **argv);
 void cmd_cd(int argc, char **argv);
@@ -83,6 +84,7 @@ void cmd_cvtest(int argc, char **argv);
 void cmd_rwtest(int argc, char **argv);
 void cmd_asserttest(int argc, char **argv);
 void cmd_guardtest(int argc, char **argv);
+void cmd_smptest(int argc, char **argv);
 
 void cmd_netinit(int argc, char **argv);
 void cmd_ifconfig(int argc, char **argv);
@@ -117,6 +119,8 @@ void cmd_fg(int argc, char **argv);
 void cmd_history(int argc, char **argv);
 void cmd_alias(int argc, char **argv);
 
+void cmd_wavplay(int argc, char **argv);
+
 void cmd_security(int argc, char **argv);
 void cmd_users(int argc, char **argv);
 void cmd_groups(int argc, char **argv);
@@ -125,5 +129,7 @@ void cmd_groupadd(int argc, char **argv);
 void cmd_aslr(int argc, char **argv);
 void cmd_whoami(int argc, char **argv);
 void cmd_id(int argc, char **argv);
+
+void cmd_startx(int argc, char **argv);
 
 #endif

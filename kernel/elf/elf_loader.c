@@ -234,11 +234,11 @@ user_process_t *elf_load_from_memory(const uint8_t *data, uint32_t size)
 
 user_process_t *elf_load_from_file(const char *path)
 {
-    vfs_node_t *node = vfs_finddir(vfs_get_root(), path);
+    vfs_node_t *node = vfs_lookup(path);
+    if (!node) {\
+        node = vfs_finddir(vfs_get_root(), path);
+    }
     if (!node) {
-        serial_puts("[ELF] File not found: ");
-        serial_puts(path);
-        serial_puts("\n");
         return NULL;
     }
     

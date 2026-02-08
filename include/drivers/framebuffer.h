@@ -67,6 +67,7 @@ void fb_swap_buffers(void);
 void fb_flush(void);
 void fb_clear(uint32_t color);
 void fb_set_vram_hooks(void (*pre)(void), void (*post)(void));
+void fb_dirty_mark(int x, int y, int w, int h);
 
 
 static inline void fb_put_pixel(uint32_t *buf, uint32_t pitch,
@@ -92,6 +93,8 @@ void fb_console_clear(void);
 void fb_console_putchar(char c);
 void fb_console_puts(const char *str);
 void fb_console_set_color(uint32_t fg, uint32_t bg);
+void fb_console_set_capture(void (*fn)(char));
+void fb_console_clear_capture(void);
 void fb_console_put_dec(uint32_t num);
 void fb_console_put_hex(uint32_t num);
 void fb_console_puts_ok(void);

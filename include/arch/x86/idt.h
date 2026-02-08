@@ -70,5 +70,6 @@ void pic_disable(void);
 
 void idt_set_apic_mode(int enabled);
 int idt_is_apic_mode(void);
+void idt_get_ptr_values(uint16_t *limit, uint32_t *base);
 
 #endif 

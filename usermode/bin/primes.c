@@ -51,7 +51,7 @@ static void print_num(int n)
     for (int j = 0; j < i / 2; j++) {
         char t = buf[j];
         buf[j] = buf[i - 1 - j];
-        buf[i - 1 - j] = t;prime
+        buf[i - 1 - j] = t;
     }
     buf[i] = '\0';
     print(buf);

@@ -73,20 +73,20 @@ KERNEL_C_SRC := $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/syscall/*.c) \
                 $(wildcard $(KERNEL_DIR)/shell/*.c) \
                 $(wildcard $(KERNEL_DIR)/shell/cmds/*.c) \
-                $(wildcard $(KERNEL_DIR)/shell/shell/*.c) \
+                $(wildcard $(KERNEL_DIR)/net/*.c) \
                 $(wildcard $(KERNEL_DIR)/fs/*.c) \
                 $(wildcard $(KERNEL_DIR)/sched/*.c) \
+                $(wildcard $(KERNEL_DIR)/smp/*.c) \
                 $(wildcard $(KERNEL_DIR)/elf/*.c) \
                 $(wildcard $(KERNEL_DIR)/signal/*.c) \
                 $(wildcard $(KERNEL_DIR)/ipc/*.c) \
                 $(wildcard $(KERNEL_DIR)/process/*.c) \
                 $(wildcard $(KERNEL_DIR)/core/*.c) \
                 $(wildcard $(KERNEL_DIR)/security/*.c) \
-                $(wildcard drivers/*/*.c) \
-                $(wildcard drivers/*/*/*.c) \
-                $(wildcard services/*/*.c)
+                $(wildcard $(KERNEL_DIR)/gui/*.c)
 KERNEL_ASM_SRC := $(wildcard $(KERNEL_DIR)/arch/x86/*.asm) \
-                  $(wildcard $(KERNEL_DIR)/sched/*.asm)
+                  $(wildcard $(KERNEL_DIR)/sched/*.asm) \
+                  $(wildcard $(KERNEL_DIR)/smp/*.asm)
 LIBC_C_SRC := $(wildcard $(LIBC_DIR)/string/*.c) \
               $(wildcard $(LIBC_DIR)/stdio/*.c) \
               $(wildcard $(LIBC_DIR)/stdlib/*.c)
@@ -98,18 +98,25 @@ LIBC_OBJ := $(patsubst %.c,$(BUILD_DIR)/%.o,$(LIBC_C_SRC))
 
 ALL_OBJ := $(BOOT_OBJ) $(KERNEL_C_OBJ) $(KERNEL_ASM_OBJ) $(LIBC_OBJ)
 
-# User-mode programs
 USER_UTILS := hello counter fibonacci primes banner memtest filetest isolate ctortest ipctest vmtest nettest sectest seccrash
-USER_SERVICES := 
+USER_SERVICES :=
 USER_INIT := init
 USER_SHELL := shell
+USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc
 
 USER_UTILS_ELF := $(patsubst %,usermode/test/%.elf,$(USER_UTILS))
 USER_SERVICES_ELF := $(patsubst %,usermode/services/%.elf,$(USER_SERVICES))
 USER_INIT_ELF := $(patsubst %,usermode/init/%.elf,$(USER_INIT))
 USER_SHELL_ELF := $(patsubst %,usermode/shell/%.elf,$(USER_SHELL))
+USER_BIN_ELF := $(patsubst %,usermode/bin/%.elf,$(USER_BIN))
 
-USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF)
+USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF) $(USER_BIN_ELF)
+
+ULIBC_CFLAGS := -m32 -ffreestanding -nostdlib -fno-stack-protector -fno-builtin -Wall -Wextra
+ULIBC_SRC := usermode/lib/libc/stdio.c usermode/lib/libc/string.c usermode/lib/libc/stdlib.c usermode/lib/libc/unistd.c
+ULIBC_OBJ := $(patsubst %.c,$(BUILD_DIR)/%.o,$(ULIBC_SRC))
+ULIBC_LIB := $(BUILD_DIR)/usermode/lib/libulibc.a
+UCRT0_OBJ := $(BUILD_DIR)/usermode/crt/crt0.o
 
 .PHONY: all clean run debug iso dirs toolchain-check user-progs copy-progs
 
@@ -118,7 +125,26 @@ all: dirs toolchain-check $(KERNEL_ELF) user-progs
 
 user-progs: $(USER_ELFS) copy-progs
 
-# Build rules for different user-mode components
+$(BUILD_DIR)/usermode/lib/libc/%.o: usermode/lib/libc/%.c
+	@mkdir -p $(dir $@)
+	@echo "ULIBC $<"
+	@$(CC) $(ULIBC_CFLAGS) -c -o $@ $<
+
+$(UCRT0_OBJ): usermode/crt/crt0.asm
+	@mkdir -p $(dir $@)
+	@echo "NASM $<"
+	@$(NASM) -f elf32 -o $@ $<
+
+$(ULIBC_LIB): $(ULIBC_OBJ)
+	@mkdir -p $(dir $@)
+	@echo "AR $@"
+	@$(AR) rcs $@ $^
+
+usermode/bin/%.elf: usermode/bin/%.c $(UCRT0_OBJ) $(ULIBC_LIB)
+	@echo "BIN $<"
+	@$(CC) $(ULIBC_CFLAGS) -c -o $(BUILD_DIR)/usermode/bin/$*.o $<
+	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/bin/$*.o $(ULIBC_LIB)
+
 usermode/test/%.elf: usermode/test/%.c
 	@echo "CC $<"
 	@$(CC) -m32 -ffreestanding -nostdlib -fno-stack-protector -o $@ $< -T usermode/link.ld
@@ -148,6 +174,16 @@ copy-progs: $(USER_ELFS)
 		mmd -D s -i disks/fat32disk.img ::var/log ::var/run ::var/tmp ::var/spool ::var/cache ::var/lib 2>/dev/null || true; \
 		mmd -D s -i disks/fat32disk.img ::usr/bin ::usr/sbin ::usr/lib ::usr/share 2>/dev/null || true; \
 		mmd -D s -i disks/fat32disk.img ::usr/share/doc ::usr/share/man ::lib/modules 2>/dev/null || true; \
+		mmd -D s -i disks/fat32disk.img ::MUSIC 2>/dev/null || true; \
+		if [ -d kernel/music ]; then \
+			for wav in kernel/music/*.wav; do \
+				if [ -f "$$wav" ]; then \
+					filename=$$(basename $$wav); \
+					mcopy -D o -i disks/fat32disk.img $$wav ::MUSIC/$$filename; \
+					echo "Copied $$filename to disk:/MUSIC/"; \
+				fi; \
+			done; \
+		fi; \
 		echo "root:x:0:0:root:/root:/bin/sh" > /tmp/zos_passwd; \
 		echo "user:x:1000:1000:User:/home/user:/bin/sh" >> /tmp/zos_passwd; \
 		mcopy -D o -i disks/fat32disk.img /tmp/zos_passwd ::etc/passwd; \
@@ -179,6 +215,10 @@ copy-progs: $(USER_ELFS)
 			filename=$$(basename $$elf .elf); \
 			mcopy -D o -i disks/fat32disk.img $$elf ::bin/$$filename; \
 		done; \
+		for elf in $(USER_BIN_ELF); do \
+			filename=$$(basename $$elf .elf); \
+			mcopy -D o -i disks/fat32disk.img $$elf ::bin/$$filename; \
+		done; \
 		echo "Disk setup complete"; \
 	else \
 		echo "Warning: No disk image found"; \
@@ -198,6 +238,11 @@ dirs:
 	@mkdir -p $(BUILD_DIR)/kernel/drivers/ata
 	@mkdir -p $(BUILD_DIR)/kernel/drivers/framebuffer
 	@mkdir -p $(BUILD_DIR)/kernel/drivers/isolation
+	@mkdir -p $(BUILD_DIR)/kernel/drivers/wav
+	@mkdir -p $(BUILD_DIR)/kernel/drivers/sb16
+	@mkdir -p $(BUILD_DIR)/usermode/bin
+	@mkdir -p $(BUILD_DIR)/usermode/lib/libc
+	@mkdir -p $(BUILD_DIR)/usermode/crt
 	@mkdir -p $(BUILD_DIR)/kernel/mm
 	@mkdir -p $(BUILD_DIR)/kernel/sync
 	@mkdir -p $(BUILD_DIR)/kernel/acpi
@@ -208,12 +253,14 @@ dirs:
 	@mkdir -p $(BUILD_DIR)/kernel/shell/shell
 	@mkdir -p $(BUILD_DIR)/kernel/fs
 	@mkdir -p $(BUILD_DIR)/kernel/sched
+	@mkdir -p $(BUILD_DIR)/kernel/smp
 	@mkdir -p $(BUILD_DIR)/kernel/elf
 	@mkdir -p $(BUILD_DIR)/kernel/signal
 	@mkdir -p $(BUILD_DIR)/kernel/ipc
 	@mkdir -p $(BUILD_DIR)/kernel/process
 	@mkdir -p $(BUILD_DIR)/kernel/core
 	@mkdir -p $(BUILD_DIR)/kernel/security
+	@mkdir -p $(BUILD_DIR)/kernel/gui
 	@mkdir -p $(BUILD_DIR)/drivers/net
 	@mkdir -p $(BUILD_DIR)/drivers/block
 	@mkdir -p $(BUILD_DIR)/drivers/char
@@ -242,6 +289,7 @@ $(BUILD_DIR)/boot/%.o: $(BOOT_DIR)/%.asm
 	@$(NASM) $(NASMFLAGS) -o $@ $<
 
 $(BUILD_DIR)/kernel/%.o: $(KERNEL_DIR)/%.c
+	@mkdir -p $(dir $@)
 	@echo "CC $<"
 	@$(CC) $(CFLAGS) -c -o $@ $<
 
@@ -276,10 +324,13 @@ run: all
 	qemu-system-i386 -kernel ./build/zurichos.elf \
 		-serial stdio \
 		-m 256M \
+		-smp 4 \
 		-no-shutdown \
+		-rtc base=localtime \
 		-vga std \
 		-audiodev dsound,id=audio0 \
 		-machine pcspk-audiodev=audio0 \
+		-device sb16,audiodev=audio0 \
 		-netdev user,id=net0,hostfwd=tcp::5555-:80 \
 		-device e1000,netdev=net0 \
 		$(DISK_ARGS)
@@ -327,6 +378,7 @@ clean:
 	rm -f usermode/init/*.elf
 	rm -f usermode/shell/*.elf
 	rm -f usermode/services/*.elf
+	rm -f usermode/bin/*.elf
 
 help:
 	@echo "ZurichOS Build System"

@@ -106,6 +106,18 @@ static uint32_t capture_max = 0;
 static uint32_t capture_pos = 0;
 static int capturing = 0;
 
+void (*capture_callback)(char) = NULL;
+
+void vga_set_capture_callback(void (*fn)(char))
+{
+    capture_callback = fn;
+}
+
+void vga_clear_capture_callback(void)
+{
+    capture_callback = NULL;
+}
+
 void vga_putchar_at(char c, uint8_t color, size_t x, size_t y)
 {
     const size_t index = y * VGA_WIDTH + x;
@@ -114,6 +126,11 @@ void vga_putchar_at(char c, uint8_t color, size_t x, size_t y)
 
 void vga_putchar(char c)
 {
+    if (capture_callback) {
+        capture_callback(c);
+        return;
+    }
+
     if (capturing && capture_buffer && capture_pos < capture_max) {
         capture_buffer[capture_pos++] = (uint8_t)c;
         return;
@@ -155,6 +172,12 @@ void vga_putchar(char c)
 
 void vga_puts(const char *str)
 {
+    if (capture_callback) {
+        while (*str) {
+            capture_callback(*str++);
+        }
+        return;
+    }
     if (fb_is_available()) {
         fb_console_puts(str);
         return;

@@ -48,5 +48,6 @@ void mouse_process_events(void);
 
 int mouse_get_text_col(void);
 int mouse_get_text_row(void);
+void mouse_restore_vram_hooks(void);
 
 #endif

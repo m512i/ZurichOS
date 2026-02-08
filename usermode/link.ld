@@ -1,25 +1,36 @@
-/* Linker script for user programs */
+/* Linker script for ZurichOS user programs */
 
 ENTRY(_start)
 
 SECTIONS
 {
     . = 0x08048000;
-    
+
     .text :
     {
         *(.text)
-        *(.rodata)
+        *(.text.*)
     }
-    
+
+    .rodata :
+    {
+        *(.rodata)
+        *(.rodata.*)
+    }
+
     .data :
     {
         *(.data)
+        *(.data.*)
     }
-    
+
     .bss :
     {
         *(.bss)
+        *(.bss.*)
         *(COMMON)
     }
+
+    _end = .;
+    PROVIDE(end = .);
 }

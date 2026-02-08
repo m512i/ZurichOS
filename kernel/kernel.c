@@ -34,10 +34,12 @@
 #include <security/security.h>
 #include <drivers/framebuffer.h>
 #include <drivers/mouse.h>
+#include <drivers/sb16.h>
+#include <kernel/smp.h>
 #include <string.h>
 
 #define KERNEL_HEAP_START   0xD0000000
-#define KERNEL_HEAP_SIZE    0x00800000  /* 8MB */
+#define KERNEL_HEAP_SIZE    0x01000000  /* 16MB */
 
 static void boot_delay(void)
 {
@@ -175,6 +177,8 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
             ioapic_enable_irq(0, 32, lapic_id);
             /* IRQ1 (Keyboard) -> Vector 33 */
             ioapic_enable_irq(1, 33, lapic_id);
+            /* IRQ5 (Sound Blaster 16) -> Vector 37 */
+            ioapic_enable_irq(5, 37, lapic_id);
             /* IRQ12 (PS/2 Mouse) -> Vector 44 */
             ioapic_enable_irq(12, 44, lapic_id);
             /* IRQ14 (Primary ATA) -> Vector 46 */
@@ -195,6 +199,18 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
             vga_put_dec(lapic_id);
             vga_puts(", LAPIC timer active)\n");
             serial_puts("[KERNEL] APIC enabled, using LAPIC timer\n");
+
+            vga_puts("Initializing SMP... ");
+            serial_puts("[KERNEL] Initializing SMP\n");
+            smp_init();
+            smp_start_aps();
+            vga_puts_ok();
+            vga_puts(" (");
+            vga_put_dec(smp_get_online_count());
+            vga_puts("/");
+            vga_put_dec(smp_get_cpu_count());
+            vga_puts(" CPUs online)\n");
+            boot_delay();
         } else {
             vga_puts("  APIC addresses not found, using PIC\n");
             serial_puts("[KERNEL] APIC not available, using PIC\n");
@@ -278,6 +294,17 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     vga_puts("\n");
     boot_delay();
 
+    vga_puts("Initializing audio... ");
+    serial_puts("[KERNEL] Initializing Sound Blaster 16\n");
+    if (sb16_init() == 0) {
+        vga_puts_ok();
+        vga_puts(" (SB16)\n");
+    } else {
+        vga_puts("no SB16");
+        vga_puts("\n");
+    }
+    boot_delay();
+
     vga_puts("Initializing filesystem... ");
     serial_puts("[KERNEL] Initializing filesystem\n");
     vfs_init();
@@ -302,6 +329,7 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
             ramfs_create_dir(mnt_dir, "floppy");
         }
         ramfs_create_dir(ramfs_root, "media");
+        ramfs_create_dir(ramfs_root, "music");
         vfs_node_t *disks_dir = ramfs_create_dir(ramfs_root, "disks");
         if (disks_dir) {
             ramfs_create_dir(disks_dir, "hda");
@@ -473,6 +501,8 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     
     serial_puts("[KERNEL] Calling shell_init\n");
     shell_init();
+    serial_puts("[KERNEL] Enabling scheduler\n");
+    scheduler_enable();
     serial_puts("[KERNEL] Calling shell_run\n");
     shell_run();
 

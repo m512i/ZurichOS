@@ -57,12 +57,13 @@ static void fb_dirty_reset(void)
     fb_dirty_full = 0;
 }
 
-static void fb_dirty_mark(int x, int y, int w, int h)
+void fb_dirty_mark(int x, int y, int w, int h)
 {
     if (x < fb_dirty_x0) fb_dirty_x0 = x;
     if (y < fb_dirty_y0) fb_dirty_y0 = y;
     if (x + w > fb_dirty_x1) fb_dirty_x1 = x + w;
     if (y + h > fb_dirty_y1) fb_dirty_y1 = y + h;
+    fb_dirty = 1;
 }
 
 static void fb_dirty_mark_full(void)
@@ -271,6 +272,8 @@ void fb_flush(void)
         return;
     }
 
+    if (vram_pre_hook) vram_pre_hook();
+
     if (fb_dirty_x0 >= fb_dirty_x1 || fb_dirty_y0 >= fb_dirty_y1) {
         fb_dirty_reset();
         return;
@@ -279,8 +282,6 @@ void fb_flush(void)
     if (fb_dirty_y1 > (int)fb.height) fb_dirty_y1 = (int)fb.height;
     if (fb_dirty_x0 < 0) fb_dirty_x0 = 0;
     if (fb_dirty_y0 < 0) fb_dirty_y0 = 0;
-
-    if (vram_pre_hook) vram_pre_hook();
 
     uint32_t pitch_dwords = fb.pitch >> 2;
     for (int y = fb_dirty_y0; y < fb_dirty_y1; y++) {
@@ -561,8 +562,44 @@ static void fb_console_redraw(void)
     fb_swap_buffers();
 }
 
+extern void (*capture_callback)(char);
+
+void fb_console_set_capture(void (*fn)(char))
+{
+    capture_callback = fn;
+}
+
+void fb_console_clear_capture(void)
+{
+    capture_callback = NULL;
+}
+
+static int fb_color_to_ansi_fg(uint32_t color)
+{
+    if (color == FB_TERM_FG)      return 0;   
+    if (color == FB_TERM_RED)     return 31;
+    if (color == FB_TERM_GREEN)   return 32;
+    if (color == FB_TERM_YELLOW)  return 33;
+    if (color == FB_TERM_BLUE)    return 34;
+    if (color == FB_TERM_MAGENTA) return 35;
+    if (color == FB_TERM_CYAN)    return 36;
+    if (color == FB_RGB(205,214,244)) return 37; 
+    return -1;
+}
+
+static void capture_emit_ansi_num(int n)
+{
+    if (n >= 100) { capture_callback('0' + n / 100); n %= 100; capture_callback('0' + n / 10); n %= 10; }
+    else if (n >= 10) { capture_callback('0' + n / 10); n %= 10; }
+    capture_callback('0' + n);
+}
+
 void fb_console_putchar(char c)
 {
+    if (capture_callback) {
+        capture_callback(c);
+        return;
+    }
     if (!fb_available) return;
 
     
@@ -626,6 +663,10 @@ void fb_console_putchar(char c)
 
 void fb_console_puts(const char *str)
 {
+    if (capture_callback) {
+        while (*str) capture_callback(*str++);
+        return;
+    }
     if (!fb_available) return;
 
     
@@ -693,6 +734,16 @@ void fb_console_set_color(uint32_t fg, uint32_t bg)
 {
     fb.fg_color = fg;
     fb.bg_color = bg;
+
+    if (capture_callback) {
+        int ansi_fg = fb_color_to_ansi_fg(fg);
+        if (ansi_fg >= 0) {
+            capture_callback('\033');
+            capture_callback('[');
+            capture_emit_ansi_num(ansi_fg);
+            capture_callback('m');
+        }
+    }
 }
 
 void fb_console_put_dec(uint32_t num)

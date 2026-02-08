@@ -25,6 +25,16 @@ vfs_node_t *shell_get_cwd(void)
     return get_cwd();
 }
 
+void shell_set_cwd(vfs_node_t *dir)
+{
+    current_dir = dir;
+}
+
+void shell_reset_cwd(void)
+{
+    current_dir = vfs_get_root();
+}
+
 static char cwd_path_buf[256];
 
 char *shell_get_cwd_path(void)

@@ -6,11 +6,16 @@
 #include <shell/shell_features.h>
 #include <kernel/shell.h>
 #include <kernel/kernel.h>
+#include <kernel/elf.h>
+#include <kernel/smp.h>
+#include <security/security.h>
 #include <drivers/vga.h>
 #include <drivers/framebuffer.h>
 #include <drivers/keyboard.h>
 #include <drivers/mouse.h>
 #include <drivers/serial.h>
+#include <drivers/sb16.h>
+#include <mm/pmm.h>
 #include <fs/vfs.h>
 #include <string.h>
 
@@ -124,6 +129,50 @@ static void run_simple_command(char *input)
     if (node && !vfs_is_directory(node)) {
         shell_run_script(argv[0]);
         return;
+    }
+    
+    /* PATH-based ELF lookup: search /bin, /usr/bin, /disks/hda/bin, /disks/hda/usr/bin */
+    {
+        static const char *search_paths[] = {
+            "/disks/hda/bin/",
+            "/disks/hda/usr/bin/",
+            "/bin/",
+            "/usr/bin/",
+            NULL
+        };
+
+        char elf_path[256];
+        user_process_t *proc = NULL;
+
+        for (int pi = 0; search_paths[pi] != NULL && !proc; pi++) {
+            int len = 0;
+            const char *sp = search_paths[pi];
+            while (*sp && len < 250) elf_path[len++] = *sp++;
+            int j = 0;
+            while (argv[0][j] && len < 255) elf_path[len++] = argv[0][j++];
+            elf_path[len] = '\0';
+
+            proc = elf_load_from_file(elf_path);
+
+            if (!proc) {
+                len = 0;
+                sp = search_paths[pi];
+                while (*sp && len < 250) elf_path[len++] = *sp++;
+                j = 0;
+                while (argv[0][j] && len < 255) {
+                    char c = argv[0][j++];
+                    if (c >= 'a' && c <= 'z') c -= 32;
+                    elf_path[len++] = c;
+                }
+                elf_path[len] = '\0';
+                proc = elf_load_from_file(elf_path);
+            }
+        }
+
+        if (proc) {
+            elf_execute(proc);
+            return;
+        }
     }
     
     vga_puts("Unknown command: ");
@@ -662,6 +711,219 @@ void shell_input(char c)
     }
 }
 
+static char login_getchar(void)
+{
+    key_event_t ev;
+    while (1) {
+        if (keyboard_get_event(&ev)) {
+            if (ev.pressed && ev.ascii) {
+                return ev.ascii;
+            }
+        }
+        fb_flush();
+        __asm__ volatile("sti; hlt");
+    }
+}
+
+static void login_read_line(char *buf, int max, int echo)
+{
+    int pos = 0;
+    while (pos < max - 1) {
+        char c = login_getchar();
+        if (c == '\n' || c == '\r') {
+            vga_putchar('\n');
+            break;
+        } else if (c == '\b' || c == 127) {
+            if (pos > 0) {
+                pos--;
+                vga_putchar('\b');
+                vga_putchar(' ');
+                vga_putchar('\b');
+            }
+        } else if (c >= 32 && c < 127) {
+            buf[pos++] = c;
+            if (echo) {
+                vga_putchar(c);
+            } else {
+                vga_putchar('*');
+            }
+        }
+        fb_flush();
+    }
+    buf[pos] = '\0';
+}
+
+static void login_set_color(uint32_t fg, uint32_t bg)
+{
+    if (fb_is_available()) {
+        fb_console_set_color(fg, bg);
+    }
+}
+
+static void login_put_dec(uint32_t n)
+{
+    char buf[12];
+    int i = 0;
+    if (n == 0) { vga_putchar('0'); return; }
+    while (n > 0) { buf[i++] = '0' + (n % 10); n /= 10; }
+    while (i > 0) vga_putchar(buf[--i]);
+}
+
+static void shell_login(void)
+{
+    char username[MAX_USERNAME_LEN];
+    char password[64];
+
+    if (fb_is_available()) {
+        fb_console_clear();
+        fb_flush();
+    } else {
+        vga_clear();
+    }
+
+    static const char *art[] = {
+        "        ..::::::::..        ",
+        "    .::'''''''''''''''::.   ",
+        "  .:' ZZZZZZZZZZZZZZZ ':.  ",
+        "  :' ZZZZZZZZZZZZZZZZZ ':  ",
+        "  :.            .ZZZ.  .:  ",
+        "  ':.         .ZZZ.  .:'   ",
+        "    ':.     .ZZZ.  .:'     ",
+        "      ':.  ZZZ. .:'        ",
+        "    .:'  .ZZZ.  ':.        ",
+        "  .:'  .ZZZ.      ':.      ",
+        "  .:  .ZZZ.          :.    ",
+        "  :. ZZZZZZZZZZZZZZZZZ.:  ",
+        "  ':. ZZZZZZZZZZZZZZZ.:'  ",
+        "    '::..............::'    ",
+        "        ''::::::::''        ",
+    };
+
+    #define LP "                                                  "
+
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts("\n\n\n");
+    for (int i = 0; i < 8; i++) {
+        vga_puts(LP);
+        vga_puts(art[i]);
+        vga_puts("\n");
+    }
+    login_set_color(FB_TERM_BLUE, FB_TERM_BG);
+    for (int i = 8; i < 15; i++) {
+        vga_puts(LP);
+        vga_puts(art[i]);
+        vga_puts("\n");
+    }
+    vga_puts("\n");
+
+    login_set_color(FB_TERM_BLUE, FB_TERM_BG);
+    vga_puts("                                                        Z u r i c h O S\n\n\n");
+
+    #define IP "                                          "
+
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts(IP);
+    vga_puts("Kernel   ");
+    login_set_color(FB_TERM_FG, FB_TERM_BG);
+    vga_puts("0.2.0 i686");
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts("       CPU      ");
+    login_set_color(FB_TERM_FG, FB_TERM_BG);
+    login_put_dec(smp_get_online_count());
+    vga_puts(" cores\n");
+
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts(IP);
+    vga_puts("Memory   ");
+    login_set_color(FB_TERM_FG, FB_TERM_BG);
+    uint32_t total_mb = pmm_get_total_memory() / (1024 * 1024);
+    uint32_t free_mb = pmm_get_free_memory() / (1024 * 1024);
+    login_put_dec(free_mb);
+    vga_puts(" / ");
+    login_put_dec(total_mb);
+    vga_puts(" MB");
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts("     Audio    ");
+    login_set_color(FB_TERM_FG, FB_TERM_BG);
+    if (sb16_is_present()) {
+        vga_puts("SB16\n");
+    } else {
+        vga_puts("Spkr\n");
+    }
+
+    login_set_color(FB_TERM_CYAN, FB_TERM_BG);
+    vga_puts(IP);
+    vga_puts("Display  ");
+    login_set_color(FB_TERM_FG, FB_TERM_BG);
+    if (fb_is_available()) {
+        framebuffer_t *fbi = fb_get_info();
+        login_put_dec(fbi->width);
+        vga_putchar('x');
+        login_put_dec(fbi->height);
+        vga_putchar('x');
+        login_put_dec(fbi->bpp);
+    } else {
+        vga_puts("VGA 80x25");
+    }
+    vga_puts("\n\n\n");
+
+    #undef IP
+
+    #define PP "                                                    "
+
+    while (1) {
+        login_set_color(FB_TERM_YELLOW, FB_TERM_BG);
+        vga_puts(PP);
+        vga_puts("login: ");
+        login_set_color(FB_TERM_FG, FB_TERM_BG);
+        fb_flush();
+        login_read_line(username, sizeof(username), 1);
+
+        login_set_color(FB_TERM_YELLOW, FB_TERM_BG);
+        vga_puts(PP);
+        vga_puts("password: ");
+        login_set_color(FB_TERM_FG, FB_TERM_BG);
+        fb_flush();
+        login_read_line(password, sizeof(password), 0);
+
+        int uid = user_authenticate(username, password);
+        if (uid >= 0) {
+            user_t *user = user_get_by_uid((uint32_t)uid);
+            if (user) {
+                env_set("USER", user->username);
+                env_set("HOME", user->home_dir);
+                env_set("SHELL", user->shell[0] ? user->shell : "/bin/sh");
+            }
+
+            vga_puts("\n");
+            login_set_color(FB_TERM_GREEN, FB_TERM_BG);
+            vga_puts(PP);
+            vga_puts("Welcome, ");
+            vga_puts(username);
+            vga_puts(".\n");
+            fb_flush();
+
+            for (volatile int i = 0; i < 20000000; i++);
+
+            login_set_color(FB_TERM_FG, FB_TERM_BG);
+            if (fb_is_available()) {
+                fb_console_clear();
+                fb_flush();
+            } else {
+                vga_clear();
+            }
+            return;
+        }
+
+        login_set_color(FB_TERM_RED, FB_TERM_BG);
+        vga_puts("\n");
+        vga_puts(PP);
+        vga_puts("Login incorrect.\n\n");
+    }
+}
+#undef LP
+#undef PP
+
 void shell_init(void)
 {
     input_pos = 0;
@@ -679,19 +941,18 @@ void shell_init(void)
         shell_run_script("/etc/profile");
     }
     
-    vga_puts("\n");
+    shell_login();
+    
     vga_puts("ZurichOS Shell v0.2\n");
     vga_puts("Type 'help' for available commands.\n\n");
     
     serial_puts("[SHELL] Setting keyboard callback\n");
     keyboard_set_callback(shell_input);
     
-    serial_puts("[SHELL] Calling print_prompt\n");
-    print_prompt();
     serial_puts("[SHELL] shell_init done\n");
 }
 
-static void shell_mouse_handler(mouse_event_t *event)
+void shell_mouse_handler(mouse_event_t *event)
 {
     if (!fb_is_available()) return;
 
@@ -832,6 +1093,14 @@ static void shell_mouse_handler(mouse_event_t *event)
 void shell_run(void)
 {
     serial_puts("[SHELL] Entering shell_run\n");
+
+    input_pos = 0;
+    input_buffer[0] = '\0';
+
+    keyboard_process_events();
+
+    print_prompt();
+
     mouse_set_event_callback(shell_mouse_handler);
     while (1) {
         keyboard_process_events();

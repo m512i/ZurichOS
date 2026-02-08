@@ -6,7 +6,9 @@
 #include <kernel/shell.h>
 #include <kernel/kernel.h>
 #include <drivers/vga.h>
+#include <drivers/framebuffer.h>
 #include <drivers/pit.h>
+#include <mm/pmm.h>
 #include <arch/x86/idt.h>
 #include <apic/lapic.h>
 #include <string.h>
@@ -130,4 +132,294 @@ void cmd_reboot(int argc, char **argv)
     outb(0x64, 0xFE);
     
     hlt();
+}
+
+static void nf_put_dec(uint32_t n)
+{
+    if (n == 0) { fb_console_putchar('0'); return; }
+    char buf[12];
+    int i = 0;
+    while (n > 0) { buf[i++] = '0' + (n % 10); n /= 10; }
+    while (--i >= 0) fb_console_putchar(buf[i]);
+}
+
+static void nf_get_cpu_brand(char *out, int max)
+{
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0x80000000));
+    if (eax < 0x80000004) {
+        char vendor[13] = {0};
+        __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0));
+        *(uint32_t *)&vendor[0] = ebx;
+        *(uint32_t *)&vendor[4] = edx;
+        *(uint32_t *)&vendor[8] = ecx;
+        vendor[12] = '\0';
+        int j = 0;
+        for (int i = 0; vendor[i] && j < max - 1; i++)
+            out[j++] = vendor[i];
+        out[j] = '\0';
+        return;
+    }
+    uint32_t *p = (uint32_t *)out;
+    for (uint32_t leaf = 0x80000002; leaf <= 0x80000004; leaf++) {
+        __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(leaf));
+        *p++ = eax; *p++ = ebx; *p++ = ecx; *p++ = edx;
+    }
+    out[48] = '\0';
+    char *s = out;
+    while (*s == ' ') s++;
+    if (s != out) {
+        int i = 0;
+        while (s[i]) { out[i] = s[i]; i++; }
+        out[i] = '\0';
+    }
+    (void)max;
+}
+
+static void nf_get_cpu_vendor(char *out)
+{
+    uint32_t eax, ebx, ecx, edx;
+    __asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(0));
+    *(uint32_t *)&out[0] = ebx;
+    *(uint32_t *)&out[4] = edx;
+    *(uint32_t *)&out[8] = ecx;
+    out[12] = '\0';
+}
+
+void cmd_neofetch(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+
+    if (!fb_is_available()) {
+        vga_puts("neofetch requires framebuffer mode\n");
+        return;
+    }
+
+    fb_console_begin_batch();
+
+    uint32_t total_mb = pmm_get_total_memory() / (1024 * 1024);
+    uint32_t used_mb  = pmm_get_used_memory()  / (1024 * 1024);
+
+    uint32_t uptime_sec;
+    if (idt_is_apic_mode() && lapic_is_enabled()) {
+        uptime_sec = lapic_get_uptime_sec();
+    } else {
+        uptime_sec = pit_get_uptime_sec();
+    }
+    uint32_t up_h = uptime_sec / 3600;
+    uint32_t up_m = (uptime_sec % 3600) / 60;
+    uint32_t up_s = uptime_sec % 60;
+
+    framebuffer_t *fbi = fb_get_info();
+    uint32_t res_w = fbi ? fbi->width  : 0;
+    uint32_t res_h = fbi ? fbi->height : 0;
+    uint8_t  bpp   = fbi ? fbi->bpp    : 0;
+
+    char cpu_brand[64] = {0};
+    nf_get_cpu_brand(cpu_brand, 64);
+
+    char cpu_vendor[16] = {0};
+    nf_get_cpu_vendor(cpu_vendor);
+
+    #define ART_COLOR  FB_TERM_CYAN
+    #define ART_COLOR2 FB_TERM_BLUE
+    #define LABEL_CLR  FB_TERM_CYAN
+    #define VALUE_CLR  FB_TERM_FG
+    #define SEP_CLR    FB_TERM_FG
+    #define USER_CLR   FB_TERM_CYAN
+    #define HOST_CLR   FB_TERM_CYAN
+    #define DASHES_CLR FB_TERM_FG
+
+    static const char *art[] = {
+        "        ..::::::::..        ",
+        "    .::'''''''''''''''::.   ",
+        "  .:' ZZZZZZZZZZZZZZZ ':.  ",
+        "  :' ZZZZZZZZZZZZZZZZZ ':  ",
+        "  :.            .ZZZ.  .:  ",
+        "  ':.         .ZZZ.  .:'   ",
+        "    ':.     .ZZZ.  .:'     ",
+        "      ':.  ZZZ. .:'        ",
+        "    .:'  .ZZZ.  ':.        ",
+        "  .:'  .ZZZ.      ':.      ",
+        "  .:  .ZZZ.          :.    ",
+        "  :. ZZZZZZZZZZZZZZZZZ.:  ",
+        "  ':. ZZZZZZZZZZZZZZZ.:'  ",
+        "    '::..............::'    ",
+        "        ''::::::::''        ",
+    };
+    int art_lines = 15;
+
+    #define TOTAL_LINES 18
+    #define PAD "                             "
+
+    for (int line = 0; line < TOTAL_LINES; line++) {
+        if (line < art_lines) {
+            fb_console_set_color((line < 7) ? ART_COLOR : ART_COLOR2, FB_TERM_BG);
+            fb_console_puts(art[line]);
+        } else {
+            fb_console_set_color(FB_TERM_FG, FB_TERM_BG);
+            fb_console_puts(PAD);
+        }
+
+        switch (line) {
+            case 0:
+                fb_console_set_color(USER_CLR, FB_TERM_BG);
+                fb_console_puts("root");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_putchar('@');
+                fb_console_set_color(HOST_CLR, FB_TERM_BG);
+                fb_console_puts("zurich");
+                break;
+            case 1:
+                fb_console_set_color(DASHES_CLR, FB_TERM_BG);
+                fb_console_puts("-----------");
+                break;
+            case 2:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("OS");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts("ZurichOS v0.1.0 i686");
+                break;
+            case 3:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Host");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts(cpu_vendor);
+                break;
+            case 4:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Kernel");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts("0.1.0");
+                break;
+            case 5:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Uptime");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                if (up_h > 0) { nf_put_dec(up_h); fb_console_puts(" hour"); if (up_h != 1) fb_console_putchar('s'); fb_console_puts(", "); }
+                nf_put_dec(up_m); fb_console_puts(" min"); if (up_m != 1) fb_console_putchar('s');
+                fb_console_puts(", ");
+                nf_put_dec(up_s); fb_console_puts(" sec"); if (up_s != 1) fb_console_putchar('s');
+                break;
+            case 6:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Shell");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts("zsh 1.0");
+                break;
+            case 7:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Resolution");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                nf_put_dec(res_w);
+                fb_console_putchar('x');
+                nf_put_dec(res_h);
+                fb_console_puts(" @ ");
+                nf_put_dec(bpp);
+                fb_console_puts("bpp");
+                break;
+            case 8:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Terminal");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts("fbcon (");
+                nf_put_dec(fbi ? fbi->text_cols : 0);
+                fb_console_putchar('x');
+                nf_put_dec(fbi ? fbi->text_rows : 0);
+                fb_console_putchar(')');
+                break;
+            case 9:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("CPU");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                fb_console_puts(cpu_brand);
+                break;
+            case 10:
+                fb_console_set_color(LABEL_CLR, FB_TERM_BG);
+                fb_console_puts("Memory");
+                fb_console_set_color(SEP_CLR, FB_TERM_BG);
+                fb_console_puts(": ");
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                nf_put_dec(used_mb);
+                fb_console_puts("MiB / ");
+                nf_put_dec(total_mb);
+                fb_console_puts("MiB");
+                break;
+            case 11:
+                break;
+            case 15:
+                break;
+            case 16: {
+                uint32_t bright[] = {
+                    FB_RGB(30, 30, 46),
+                    FB_RGB(243, 139, 168),
+                    FB_RGB(166, 227, 161),
+                    FB_RGB(249, 226, 175),
+                    FB_RGB(137, 180, 250),
+                    FB_RGB(203, 166, 247),
+                    FB_RGB(148, 226, 213),
+                    FB_RGB(205, 214, 244),
+                };
+                for (int c = 0; c < 8; c++) {
+                    fb_console_set_color(bright[c], bright[c]);
+                    fb_console_puts("   ");
+                }
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                break;
+            }
+            case 17: {
+                uint32_t dark[] = {
+                    FB_RGB(17, 17, 27),
+                    FB_RGB(180, 99, 122),
+                    FB_RGB(116, 160, 112),
+                    FB_RGB(180, 163, 126),
+                    FB_RGB(96, 126, 175),
+                    FB_RGB(143, 116, 173),
+                    FB_RGB(103, 158, 149),
+                    FB_RGB(147, 153, 178),
+                };
+                for (int c = 0; c < 8; c++) {
+                    fb_console_set_color(dark[c], dark[c]);
+                    fb_console_puts("   ");
+                }
+                fb_console_set_color(VALUE_CLR, FB_TERM_BG);
+                break;
+            }
+            default:
+                break;
+        }
+
+        fb_console_putchar('\n');
+    }
+
+    fb_console_set_color(FB_TERM_FG, FB_TERM_BG);
+
+    fb_console_end_batch();
+
+    #undef ART_COLOR
+    #undef ART_COLOR2
+    #undef LABEL_CLR
+    #undef VALUE_CLR
+    #undef SEP_CLR
+    #undef USER_CLR
+    #undef HOST_CLR
+    #undef DASHES_CLR
+    #undef TOTAL_LINES
+    #undef PAD
 }

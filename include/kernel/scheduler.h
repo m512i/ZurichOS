@@ -13,6 +13,8 @@ typedef struct cpu_context {
 
 struct mutex;
 
+#define CPU_AFFINITY_NONE   0xFFFFFFFF  
+
 typedef struct task {
     uint32_t tid;
     uint32_t pid;
@@ -34,6 +36,9 @@ typedef struct task {
     
     uint64_t cpu_time;
     uint64_t wake_time;
+    
+    uint32_t cpu_affinity;              
+    uint32_t last_cpu;                  
     
     struct task *next;
 } task_t;
@@ -72,6 +77,16 @@ uint8_t task_get_effective_priority(task_t *task);
 void task_boost_priority(task_t *task, uint8_t priority);
 void task_restore_priority(task_t *task);
 int scheduler_get_task_count(void);
+task_t *scheduler_get_tasks(int *max_tasks);
 extern void context_switch(uint32_t *old_esp, uint32_t new_esp);
+
+/* CPU affinity */
+void task_set_affinity(task_t *task, uint32_t cpu_id);
+uint32_t task_get_affinity(task_t *task);
+void task_clear_affinity(task_t *task);
+
+/* SMP-aware scheduling */
+void scheduler_enqueue_cpu(task_t *task, uint32_t cpu_id);
+void scheduler_work_steal(void);
 
 #endif

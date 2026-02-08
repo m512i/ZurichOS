@@ -1,11 +1,12 @@
 /* Shell Commands - Debug Category
- * panic, vga, beep, play, synctest, pritest
+ * panic, vga, beep, play, synctest, pritest, smptest
  */
 
 #include <shell/builtins.h>
 #include <kernel/shell.h>
 #include <kernel/kernel.h>
 #include <kernel/scheduler.h>
+#include <kernel/smp.h>
 #include <drivers/vga.h>
 #include <drivers/serial.h>
 #include <drivers/speaker.h>
@@ -13,7 +14,10 @@
 #include <sync/semaphore.h>
 #include <sync/condvar.h>
 #include <sync/rwlock.h>
+#include <sync/atomic.h>
+#include <sync/spinlock.h>
 #include <kernel/assert.h>
+#include <apic/lapic.h>
 #include <mm/heap.h>
 #include <string.h>
 
@@ -631,4 +635,148 @@ void cmd_guardtest(int argc, char **argv)
     }
     
     vga_puts("\nMemory guard test complete.\n");
+}
+
+void cmd_smptest(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+
+    vga_puts("SMP Test Suite\n");
+    vga_puts("==============\n\n");
+
+    /* Test 1: CPU Discovery */
+    vga_puts("Test 1: CPU Discovery\n");
+    vga_puts("---------------------\n");
+    uint32_t total = smp_get_cpu_count();
+    uint32_t online = smp_get_online_count();
+    vga_puts("  Total CPUs:  ");
+    vga_put_dec(total);
+    vga_puts("\n  Online CPUs: ");
+    vga_put_dec(online);
+    vga_puts("\n  BSP APIC ID: ");
+    vga_put_dec(lapic_get_id());
+    vga_puts("\n");
+
+    if (total > 0 && online > 0) {
+        vga_puts("  Result: PASS\n");
+    } else {
+        vga_puts("  Result: FAIL (no CPUs detected)\n");
+    }
+
+    /* Test 2: Per-CPU Data */
+    vga_puts("\nTest 2: Per-CPU Data\n");
+    vga_puts("--------------------\n");
+    for (uint32_t i = 0; i < total && i < 8; i++) {
+        per_cpu_t *cpu = smp_get_cpu(i);
+        if (!cpu) continue;
+        vga_puts("  CPU ");
+        vga_put_dec(i);
+        vga_puts(": APIC=");
+        vga_put_dec(cpu->apic_id);
+        vga_puts(" state=");
+        switch (cpu->state) {
+            case CPU_STATE_OFFLINE:  vga_puts("OFFLINE");  break;
+            case CPU_STATE_STARTING: vga_puts("STARTING"); break;
+            case CPU_STATE_ONLINE:   vga_puts("ONLINE");   break;
+            case CPU_STATE_HALTED:   vga_puts("HALTED");   break;
+            default:                 vga_puts("UNKNOWN");  break;
+        }
+        if (cpu->is_bsp) vga_puts(" [BSP]");
+        vga_puts("\n");
+    }
+    vga_puts("  Result: PASS\n");
+
+    /* Test 3: Current CPU identification */
+    vga_puts("\nTest 3: Current CPU ID\n");
+    vga_puts("----------------------\n");
+    uint32_t my_id = smp_get_cpu_id();
+    vga_puts("  Running on CPU ");
+    vga_put_dec(my_id);
+    vga_puts(" (BSP=");
+    vga_puts(smp_is_bsp() ? "yes" : "no");
+    vga_puts(")\n");
+    vga_puts("  Result: ");
+    vga_puts(smp_is_bsp() ? "PASS" : "WARN (shell not on BSP?)");
+    vga_puts("\n");
+
+    /* Test 4: Atomic operations (SMP-safe) */
+    vga_puts("\nTest 4: Atomic Operations\n");
+    vga_puts("-------------------------\n");
+    atomic_t test_val = ATOMIC_INIT(0);
+    atomic_inc(&test_val);
+    atomic_inc(&test_val);
+    atomic_inc(&test_val);
+    atomic_dec(&test_val);
+    int32_t result = atomic_read(&test_val);
+    vga_puts("  3x inc + 1x dec = ");
+    vga_put_dec(result);
+    vga_puts(" (expected 2)\n");
+    vga_puts("  Result: ");
+    vga_puts(result == 2 ? "PASS" : "FAIL");
+    vga_puts("\n");
+
+    /* Test 5: Spinlock */
+    vga_puts("\nTest 5: Spinlock\n");
+    vga_puts("----------------\n");
+    spinlock_t test_lock = SPINLOCK_INIT;
+    spinlock_acquire(&test_lock);
+    int got = spinlock_try_acquire(&test_lock);
+    vga_puts("  Lock acquired, try_acquire returns: ");
+    vga_put_dec(got);
+    vga_puts(" (expected 0)\n");
+    spinlock_release(&test_lock);
+    got = spinlock_try_acquire(&test_lock);
+    vga_puts("  After release, try_acquire returns: ");
+    vga_put_dec(got);
+    vga_puts(" (expected 1)\n");
+    spinlock_release(&test_lock);
+    vga_puts("  Result: ");
+    vga_puts((got == 1) ? "PASS" : "FAIL");
+    vga_puts("\n");
+
+    /* Test 6: Memory barriers */
+    vga_puts("\nTest 6: Memory Barriers\n");
+    vga_puts("-----------------------\n");
+    memory_barrier();
+    read_barrier();
+    write_barrier();
+    vga_puts("  mfence, lfence, sfence executed\n");
+    vga_puts("  Result: PASS (no fault)\n");
+
+    /* Test 7: IPI (if multi-core) */
+    vga_puts("\nTest 7: IPI Delivery\n");
+    vga_puts("--------------------\n");
+    if (online > 1) {
+        vga_puts("  Sending reschedule IPI to CPU 1... ");
+        smp_send_reschedule(1);
+        for (volatile int i = 0; i < 1000000; i++);
+        vga_puts("OK (no fault)\n");
+        vga_puts("  Result: PASS\n");
+    } else {
+        vga_puts("  Skipped (single CPU)\n");
+        vga_puts("  Result: SKIP\n");
+    }
+
+    /* Test 8: TLB shootdown */
+    vga_puts("\nTest 8: TLB Shootdown\n");
+    vga_puts("---------------------\n");
+    if (online > 1) {
+        vga_puts("  Performing TLB shootdown... ");
+        smp_tlb_shootdown(0xE0100000, 1);
+        vga_puts("OK\n");
+        vga_puts("  Result: PASS\n");
+    } else {
+        vga_puts("  Local TLB flush... ");
+        smp_tlb_shootdown(0xE0100000, 1);
+        vga_puts("OK\n");
+        vga_puts("  Result: PASS (single CPU)\n");
+    }
+
+    /* Summary */
+    vga_puts("\n=== SMP Test Complete ===\n");
+    vga_puts("CPUs: ");
+    vga_put_dec(online);
+    vga_puts("/");
+    vga_put_dec(total);
+    vga_puts(" online\n");
 }

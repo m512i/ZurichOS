@@ -1,9 +1,11 @@
 /* Scheduler 
- * Preemptive round-robin scheduler with context switching
+ * SMP-aware preemptive round-robin scheduler with per-CPU ready queues,
+ * CPU affinity, work stealing, and fine-grained per-queue locking.
  */
 
 #include <kernel/scheduler.h>
 #include <kernel/kernel.h>
+#include <kernel/smp.h>
 #include <arch/x86/gdt.h>
 #include <mm/pmm.h>
 #include <mm/heap.h>
@@ -11,19 +13,28 @@
 #include <drivers/pit.h>
 #include <apic/lapic.h>
 #include <arch/x86/idt.h>
+#include <sync/spinlock.h>
 #include <string.h>
 
 #define MAX_TASKS 64
 static task_t tasks[MAX_TASKS];
 static uint32_t next_tid = 1;
+static spinlock_t task_alloc_lock = SPINLOCK_INIT;
 
 static task_t *current_task = NULL;
 static task_t *idle_task = NULL;
+
+
 static task_t *ready_queue_head = NULL;
 static task_t *ready_queue_tail = NULL;
+static spinlock_t ready_queue_lock = SPINLOCK_INIT;
 
 static volatile int scheduler_lock = 0;
 static volatile int scheduler_enabled = 0;
+
+
+#define WORK_STEAL_INTERVAL 100
+static uint32_t steal_counter = 0;
 
 #define DEFAULT_STACK_SIZE  4096
 
@@ -34,43 +45,138 @@ static void idle_task_func(void)
     }
 }
 
+
+static uint32_t pick_cpu_for_task(task_t *task)
+{
+    
+    if (task->cpu_affinity != CPU_AFFINITY_NONE) {
+        if (task->cpu_affinity < cpu_count &&
+            cpu_data[task->cpu_affinity].state == CPU_STATE_ONLINE) {
+            return task->cpu_affinity;
+        }
+    }
+
+    
+    if (task->last_cpu < cpu_count &&
+        cpu_data[task->last_cpu].state == CPU_STATE_ONLINE) {
+        return task->last_cpu;
+    }
+
+    
+    uint32_t best_cpu = 0;
+    uint32_t min_load = 0xFFFFFFFF;
+    for (uint32_t i = 0; i < cpu_count; i++) {
+        if (cpu_data[i].state != CPU_STATE_ONLINE) continue;
+        if (cpu_data[i].run_queue_len < min_load) {
+            min_load = cpu_data[i].run_queue_len;
+            best_cpu = i;
+        }
+    }
+    return best_cpu;
+}
+
+
+static void percpu_queue_add(uint32_t cpu_id, task_t *task)
+{
+    if (cpu_id >= cpu_count) cpu_id = 0;
+    per_cpu_t *cpu = &cpu_data[cpu_id];
+
+    task->next = NULL;
+    task->state = TASK_STATE_READY;
+    task->last_cpu = cpu_id;
+
+    uint32_t flags;
+    spinlock_irq_save(&cpu->run_queue_lock, &flags);
+
+    if (cpu->run_queue_tail) {
+        cpu->run_queue_tail->next = task;
+        cpu->run_queue_tail = task;
+    } else {
+        cpu->run_queue_head = cpu->run_queue_tail = task;
+    }
+    cpu->run_queue_len++;
+
+    spinlock_irq_restore(&cpu->run_queue_lock, flags);
+}
+
+
+static task_t *percpu_queue_pop(uint32_t cpu_id)
+{
+    if (cpu_id >= cpu_count) cpu_id = 0;
+    per_cpu_t *cpu = &cpu_data[cpu_id];
+
+    uint32_t flags;
+    spinlock_irq_save(&cpu->run_queue_lock, &flags);
+
+    task_t *task = cpu->run_queue_head;
+    if (task) {
+        cpu->run_queue_head = task->next;
+        if (!cpu->run_queue_head) cpu->run_queue_tail = NULL;
+        cpu->run_queue_len--;
+        task->next = NULL;
+    }
+
+    spinlock_irq_restore(&cpu->run_queue_lock, flags);
+    return task;
+}
+
+
 static void ready_queue_add(task_t *task)
 {
     task->next = NULL;
     task->state = TASK_STATE_READY;
+
+    if (cpu_online_count > 1) {
+        
+        uint32_t target = pick_cpu_for_task(task);
+        percpu_queue_add(target, task);
+        return;
+    }
+
     
+    uint32_t flags;
+    spinlock_irq_save(&ready_queue_lock, &flags);
     if (ready_queue_tail) {
         ready_queue_tail->next = task;
         ready_queue_tail = task;
     } else {
         ready_queue_head = ready_queue_tail = task;
     }
+    spinlock_irq_restore(&ready_queue_lock, flags);
 }
 
 static task_t *ready_queue_pop(void)
 {
-    if (!ready_queue_head) {
-        return NULL;
+    if (cpu_online_count > 1) {
+        
+        return percpu_queue_pop(smp_get_cpu_id());
     }
+
     
+    uint32_t flags;
+    spinlock_irq_save(&ready_queue_lock, &flags);
     task_t *task = ready_queue_head;
-    ready_queue_head = task->next;
-    
-    if (!ready_queue_head) {
-        ready_queue_tail = NULL;
+    if (task) {
+        ready_queue_head = task->next;
+        if (!ready_queue_head) ready_queue_tail = NULL;
+        task->next = NULL;
     }
-    
-    task->next = NULL;
+    spinlock_irq_restore(&ready_queue_lock, flags);
     return task;
 }
 
 static task_t *alloc_task_slot(void)
 {
+    uint32_t flags;
+    spinlock_irq_save(&task_alloc_lock, &flags);
     for (int i = 0; i < MAX_TASKS; i++) {
         if (tasks[i].state == TASK_STATE_UNUSED) {
+            tasks[i].state = TASK_STATE_READY; 
+            spinlock_irq_restore(&task_alloc_lock, flags);
             return &tasks[i];
         }
     }
+    spinlock_irq_restore(&task_alloc_lock, flags);
     return NULL;
 }
 
@@ -89,22 +195,31 @@ void scheduler_init(void)
     kernel_task->base_priority = 0;
     kernel_task->inherited_priority = 0;
     kernel_task->waiting_on = NULL;
-    kernel_task->kernel_stack = NULL;
-    kernel_task->kernel_stack_size = 0;
+    
+    kernel_task->kernel_stack = (uint32_t *)kmalloc(DEFAULT_STACK_SIZE);
+    kernel_task->kernel_stack_size = DEFAULT_STACK_SIZE;
     kernel_task->esp = 0;
     kernel_task->page_directory = NULL;
     kernel_task->cpu_time = 0;
+    kernel_task->cpu_affinity = CPU_AFFINITY_NONE;
+    kernel_task->last_cpu = 0;
     kernel_task->next = NULL;
     
     current_task = kernel_task;
     
     idle_task = task_create("idle", idle_task_func, DEFAULT_STACK_SIZE);
     if (idle_task) {
+        
+        uint32_t flags;
+        spinlock_irq_save(&ready_queue_lock, &flags);
         if (ready_queue_head == idle_task) {
-            ready_queue_pop();
+            ready_queue_head = idle_task->next;
+            if (!ready_queue_head) ready_queue_tail = NULL;
         }
+        spinlock_irq_restore(&ready_queue_lock, flags);
         idle_task->state = TASK_STATE_READY;
         idle_task->priority = 255;
+        idle_task->cpu_affinity = 0;  
     }
     
     serial_puts("[SCHED] Scheduler initialized\n");
@@ -125,10 +240,11 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
     uint32_t *stack = (uint32_t *)kmalloc(stack_size);
     if (!stack) {
         serial_puts("[SCHED] Failed to allocate stack\n");
+        task->state = TASK_STATE_UNUSED;
         return NULL;
     }
     
-    task->tid = next_tid++;
+    task->tid = __sync_fetch_and_add(&next_tid, 1);
     task->pid = current_task ? current_task->pid : 0;
     strncpy(task->name, name, 31);
     task->name[31] = '\0';
@@ -142,6 +258,8 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
     task->page_directory = NULL;
     task->cpu_time = 0;
     task->wake_time = 0;
+    task->cpu_affinity = CPU_AFFINITY_NONE;
+    task->last_cpu = smp_get_cpu_id();
     task->next = NULL;
     
     uint32_t *sp = (uint32_t *)((uint32_t)stack + stack_size);
@@ -149,10 +267,10 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
     *(--sp) = (uint32_t)task_exit;
     
     *(--sp) = (uint32_t)entry;
-    *(--sp) = 0;  /* EBP */
-    *(--sp) = 0;  /* EBX */
-    *(--sp) = 0;  /* ESI */
-    *(--sp) = 0;  /* EDI */
+    *(--sp) = 0;  
+    *(--sp) = 0;  
+    *(--sp) = 0;  
+    *(--sp) = 0;  
     
     task->esp = (uint32_t)sp;
     
@@ -203,10 +321,12 @@ void schedule_force(void)
     
     current_task = next;
     next->state = TASK_STATE_RUNNING;
+    next->last_cpu = smp_get_cpu_id();
     
     if (next->kernel_stack) {
         uint32_t stack_top = (uint32_t)next->kernel_stack + next->kernel_stack_size;
-        gdt_set_kernel_stack(stack_top);
+        uint32_t my_cpu = smp_get_cpu_id();
+        gdt_set_kernel_stack_cpu(my_cpu, stack_top);
     }
     
     if (prev) {
@@ -222,6 +342,9 @@ void scheduler_tick(void)
     
     current_task->cpu_time++;
     
+    
+    smp_scheduler_tick();
+    
     uint64_t now;
     if (idt_is_apic_mode()) {
         now = lapic_get_uptime_ms();
@@ -229,16 +352,36 @@ void scheduler_tick(void)
         now = pit_get_uptime_ms();
     }
     
-    for (int i = 0; i < MAX_TASKS; i++) {
-        if (tasks[i].state == TASK_STATE_SLEEPING) {
-            if (now >= tasks[i].wake_time) {
-                ready_queue_add(&tasks[i]);
+    
+    if (smp_is_bsp()) {
+        for (int i = 0; i < MAX_TASKS; i++) {
+            if (tasks[i].state == TASK_STATE_SLEEPING) {
+                if (now >= tasks[i].wake_time) {
+                    ready_queue_add(&tasks[i]);
+                }
             }
         }
     }
     
-    if (ready_queue_head && current_task->tid != 0) {
-        schedule();
+    
+    if (cpu_online_count > 1) {
+        steal_counter++;
+        if (steal_counter >= WORK_STEAL_INTERVAL) {
+            steal_counter = 0;
+            scheduler_work_steal();
+        }
+    }
+    
+    
+    if (current_task && current_task->tid != 0) {
+        if (ready_queue_head) {
+            schedule();
+        } else if (cpu_online_count > 1) {
+            uint32_t my_cpu = smp_get_cpu_id();
+            if (cpu_data[my_cpu].run_queue_len > 0) {
+                schedule();
+            }
+        }
     }
 }
 
@@ -352,4 +495,105 @@ int scheduler_get_task_count(void)
         }
     }
     return count;
+}
+
+
+void task_set_affinity(task_t *task, uint32_t cpu_id)
+{
+    if (!task) return;
+    if (cpu_id >= cpu_count && cpu_id != CPU_AFFINITY_NONE) return;
+    task->cpu_affinity = cpu_id;
+}
+
+uint32_t task_get_affinity(task_t *task)
+{
+    if (!task) return CPU_AFFINITY_NONE;
+    return task->cpu_affinity;
+}
+
+void task_clear_affinity(task_t *task)
+{
+    if (!task) return;
+    task->cpu_affinity = CPU_AFFINITY_NONE;
+}
+
+
+void scheduler_enqueue_cpu(task_t *task, uint32_t cpu_id)
+{
+    if (!task) return;
+    if (cpu_id >= cpu_count) cpu_id = 0;
+    percpu_queue_add(cpu_id, task);
+}
+
+
+task_t *scheduler_get_tasks(int *max_tasks)
+{
+    if (max_tasks) *max_tasks = MAX_TASKS;
+    return tasks;
+}
+
+void scheduler_work_steal(void)
+{
+    if (cpu_online_count <= 1) return;
+
+    uint32_t my_cpu = smp_get_cpu_id();
+    per_cpu_t *me = &cpu_data[my_cpu];
+
+    
+    if (me->run_queue_len > 0) return;
+
+    
+    uint32_t busiest = my_cpu;
+    uint32_t max_len = 0;
+    for (uint32_t i = 0; i < cpu_count; i++) {
+        if (i == my_cpu) continue;
+        if (cpu_data[i].state != CPU_STATE_ONLINE) continue;
+        if (cpu_data[i].run_queue_len > max_len) {
+            max_len = cpu_data[i].run_queue_len;
+            busiest = i;
+        }
+    }
+
+    
+    if (max_len < 2 || busiest == my_cpu) return;
+
+    
+    per_cpu_t *src = &cpu_data[busiest];
+
+    uint32_t flags;
+    spinlock_irq_save(&src->run_queue_lock, &flags);
+
+    task_t *task = src->run_queue_head;
+
+    
+    task_t *prev_task = NULL;
+    while (task) {
+        if (task->cpu_affinity == CPU_AFFINITY_NONE ||
+            task->cpu_affinity == my_cpu) {
+            break;  
+        }
+        prev_task = task;
+        task = task->next;
+    }
+
+    if (task) {
+        
+        if (prev_task) {
+            prev_task->next = task->next;
+        } else {
+            src->run_queue_head = task->next;
+        }
+        if (src->run_queue_tail == task) {
+            src->run_queue_tail = prev_task;
+        }
+        src->run_queue_len--;
+        task->next = NULL;
+    }
+
+    spinlock_irq_restore(&src->run_queue_lock, flags);
+
+    if (task) {
+        
+        percpu_queue_add(my_cpu, task);
+    }
 }

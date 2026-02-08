@@ -22,6 +22,7 @@ typedef void (*keyboard_event_callback_t)(key_event_t *event);
 
 void keyboard_init(void);
 void keyboard_set_callback(keyboard_callback_t callback);
+keyboard_callback_t keyboard_get_callback(void);
 void keyboard_set_event_callback(keyboard_event_callback_t callback);
 bool keyboard_has_event(void);
 bool keyboard_get_event(key_event_t *event);
