@@ -1,5 +1,5 @@
 # ZurichOS
 outdated video
 
-https://github.com/user-attachments/assets/910f8424-2c5f-441f-8775-b147fa16c9d2
+https://github.com/user-attachments/assets/0e280fa4-d977-4415-b67a-7cccc00debc0
 
