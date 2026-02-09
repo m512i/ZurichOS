@@ -7,17 +7,17 @@
 #include <drivers/framebuffer.h>
 #include <string.h>
 
-#define ICON_SIZE       48
-#define ICON_LABEL_H    14
-#define ICON_TOTAL_H    (ICON_SIZE + ICON_LABEL_H + 4)
-#define ICON_SPACING_Y  (ICON_TOTAL_H + 12)
+#define ICON_SIZE       56
+#define ICON_LABEL_H    16
+#define ICON_TOTAL_H    (ICON_SIZE + ICON_LABEL_H + 6)
+#define ICON_SPACING_Y  (ICON_TOTAL_H + 16)
 #define MAX_ICONS       8
 
-#define ICON_BG         FB_RGB(40, 42, 58)
-#define ICON_BORDER     FB_RGB(70, 75, 100)
-#define ICON_SEL_BG     FB_RGB(55, 60, 90)
-#define ICON_SEL_BORDER FB_RGB(100, 120, 180)
-#define ICON_LABEL_FG   FB_RGB(210, 210, 230)
+#define ICON_BG         FB_RGB(26, 26, 26)
+#define ICON_BORDER     FB_RGB(44, 44, 44)
+#define ICON_SEL_BG     FB_RGB(38, 38, 38)
+#define ICON_SEL_BORDER FB_RGB(100, 100, 100)
+#define ICON_LABEL_FG   FB_RGB(190, 190, 190)
 #define ICON_LABEL_BG   GUI_COLOR_DESKTOP
 
 typedef struct {
@@ -58,32 +58,34 @@ void gui_icons_init(void)
     int y = 20;
 
     add_icon(x, y, "Terminal", ACT_TERMINAL,
-             FB_RGB(120, 220, 170), '>');
+             FB_RGB(220, 220, 220), '>');
     y += ICON_SPACING_Y;
 
     add_icon(x, y, "Files", ACT_FILEMANAGER,
-             FB_RGB(200, 180, 100), 'F');
+             FB_RGB(200, 200, 200), 'F');
     y += ICON_SPACING_Y;
 
     add_icon(x, y, "System Mon", ACT_SYSMON,
-             FB_RGB(100, 160, 240), 'S');
+             FB_RGB(180, 180, 180), 'S');
     y += ICON_SPACING_Y;
 
     add_icon(x, y, "About", ACT_ABOUT,
-             FB_RGB(200, 160, 100), '?');
+             FB_RGB(160, 160, 160), '?');
 }
 
 static void draw_icon_glyph(int x, int y, int w, int h,
                              uint32_t color, char ch)
 {
-    
-    fb_fill_rect(x + 8, y + 4, w - 16, h - 8, FB_RGB(30, 32, 45));
-    fb_draw_rect(x + 8, y + 4, w - 16, h - 8, color);
+    /* Inner area with subtle inset */
+    int ix = x + 10, iy = y + 8;
+    int iw = w - 20, ih = h - 16;
+    fb_fill_rect(ix, iy, iw, ih, FB_RGB(20, 20, 20));
+    fb_draw_rect(ix, iy, iw, ih, FB_RGB(50, 50, 50));
 
-    
+    /* Centered glyph character */
     int cx = x + (w - 8) / 2;
     int cy = y + (h - 16) / 2;
-    fb_draw_char(cx, cy, ch, color, FB_RGB(30, 32, 45));
+    fb_draw_char(cx, cy, ch, color, FB_RGB(20, 20, 20));
 }
 
 void gui_icons_draw(void)
@@ -96,19 +98,24 @@ void gui_icons_draw(void)
         uint32_t bg = sel ? ICON_SEL_BG : ICON_BG;
         uint32_t border = sel ? ICON_SEL_BORDER : ICON_BORDER;
 
-        
+        /* Icon background with subtle border */
         fb_fill_rect(ic->x, ic->y, ICON_SIZE, ICON_SIZE, bg);
         fb_draw_rect(ic->x, ic->y, ICON_SIZE, ICON_SIZE, border);
 
-        
+        /* Selection indicator - bottom accent line */
+        if (sel) {
+            fb_draw_hline(ic->x + 4, ic->y + ICON_SIZE - 2, ICON_SIZE - 8, FB_RGB(255, 255, 255));
+        }
+
+        /* Glyph */
         draw_icon_glyph(ic->x, ic->y, ICON_SIZE, ICON_SIZE,
                         ic->glyph_color, ic->glyph_char);
 
-        
+        /* Centered label below icon */
         int label_len = strlen(ic->label);
         int label_px = label_len * 8;
         int lx = ic->x + (ICON_SIZE - label_px) / 2;
-        int ly = ic->y + ICON_SIZE + 2;
+        int ly = ic->y + ICON_SIZE + 4;
         fb_draw_string(lx, ly, ic->label, ICON_LABEL_FG, ICON_LABEL_BG);
     }
 }

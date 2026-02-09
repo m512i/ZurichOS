@@ -33,22 +33,22 @@ typedef struct {
 
 
 static const uint32_t ansi_colors[16] = {
-    FB_RGB(30, 30, 46),     
+    FB_RGB(32, 32, 32),     
     FB_RGB(210, 60, 60),    
     FB_RGB(80, 200, 120),   
     FB_RGB(230, 190, 50),   
     FB_RGB(100, 140, 230),  
     FB_RGB(200, 100, 220),  
     FB_RGB(100, 220, 220),  
-    FB_RGB(200, 200, 220),  
-    FB_RGB(80, 80, 100),    
+    FB_RGB(200, 200, 200),  
+    FB_RGB(80, 80, 80),     
     FB_RGB(240, 80, 80),    
     FB_RGB(120, 240, 160),  
     FB_RGB(255, 230, 80),   
     FB_RGB(140, 180, 255),  
     FB_RGB(240, 140, 255),  
     FB_RGB(148, 226, 213),  
-    FB_RGB(240, 240, 255),  
+    FB_RGB(240, 240, 240),  
 };
 
 typedef struct {
@@ -387,12 +387,12 @@ static void t_print_prompt(terminal_t *t)
 
     t->fg_color = FB_TERM_GREEN;
     t_puts(t, "zurich");
-    t->fg_color = FB_TERM_FG;
+    t->fg_color = t->default_fg;
     t_puts(t, ":");
     t->fg_color = FB_TERM_BLUE;
     char *cwd = shell_get_cwd_path();
     t_puts(t, cwd ? cwd : "/");
-    t->fg_color = FB_TERM_FG;
+    t->fg_color = t->default_fg;
     t_puts(t, "> ");
 
     
@@ -418,6 +418,16 @@ void gui_term_putchar(char c)
 {
     if (active_term) {
         t_putchar(active_term, c);
+    }
+}
+
+void gui_term_set_color(uint32_t fg, uint32_t bg)
+{
+    if (active_term) {
+        active_term->fg_color = fg;
+        active_term->bg_color = bg;
+        active_term->default_fg = fg;
+        active_term->default_bg = bg;
     }
 }
 
@@ -447,6 +457,8 @@ static void t_exec_command(terminal_t *t, const char *cmd)
 {
     extern void vga_set_capture_callback(void (*putchar_fn)(char));
     extern void vga_clear_capture_callback(void);
+    extern void fb_console_set_color_capture(void (*fn)(uint32_t, uint32_t));
+    extern void fb_console_clear_color_capture(void);
     extern void shell_execute_line(char *line);
     extern vfs_node_t *shell_get_cwd(void);
     extern void shell_set_cwd(vfs_node_t *dir);
@@ -463,6 +475,7 @@ static void t_exec_command(terminal_t *t, const char *cmd)
     active_term = t;
     vga_set_capture_callback(gui_term_putchar);
     fb_console_set_capture(gui_term_putchar);
+    fb_console_set_color_capture(gui_term_set_color);
 
     char cmd_copy[256];
     strncpy(cmd_copy, cmd, 255);
@@ -472,6 +485,7 @@ static void t_exec_command(terminal_t *t, const char *cmd)
 
     vga_clear_capture_callback();
     fb_console_clear_capture();
+    fb_console_clear_color_capture();
     active_term = NULL;
 
     
@@ -541,7 +555,13 @@ static void term_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+    int grid_w = vis_cols * TERM_CHAR_W;
+    int grid_h = vis_rows * TERM_CHAR_H;
+    if (grid_w < cw)
+        fb_fill_rect(cx + grid_w, cy, cw - grid_w, ch, t->default_bg);
+    if (grid_h < ch)
+        fb_fill_rect(cx, cy + grid_h, grid_w, ch - grid_h, t->default_bg);
+
     if (t->scroll_offset == 0) {
         int cur_px = cx + t->cursor_x * TERM_CHAR_W;
         int cur_py = cy + t->cursor_y * TERM_CHAR_H;
@@ -1119,7 +1139,7 @@ int gui_terminal_create(int x, int y, int w, int h)
     gui_set_key_callback(win_id, term_key);
     gui_set_mouse_callback(win_id, term_mouse);
 
-    t->fg_color = FB_TERM_CYAN;
+    t->fg_color = FB_RGB(255, 255, 255);
     t_puts(t, "ZurichOS Terminal v0.1\n");
     t->fg_color = FB_TERM_FG;
     t_puts(t, "Type 'help' for available commands.\n\n");

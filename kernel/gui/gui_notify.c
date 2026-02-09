@@ -12,10 +12,10 @@
 #define NOTIFY_DURATION  10000 
 #define NOTIFY_CLOSE_SIZE 14
 
-#define NOTIFY_BG        FB_RGB(40, 40, 60)
-#define NOTIFY_BORDER    FB_RGB(80, 100, 160)
-#define NOTIFY_TITLE_FG  FB_RGB(148, 226, 213)
-#define NOTIFY_MSG_FG    FB_RGB(200, 200, 220)
+#define NOTIFY_BG        FB_RGB(28, 28, 28)
+#define NOTIFY_BORDER    FB_RGB(70, 70, 70)
+#define NOTIFY_TITLE_FG  FB_RGB(255, 255, 255)
+#define NOTIFY_MSG_FG    FB_RGB(190, 190, 190)
 
 typedef struct {
     int active;
@@ -76,7 +76,7 @@ void gui_notify_draw(void)
         if (!notifications[i].active) continue;
 
         
-        fb_fill_rect(x + 3, y + 3, NOTIFY_WIDTH, NOTIFY_HEIGHT, FB_RGB(10, 10, 18));
+        fb_fill_rect(x + 3, y + 3, NOTIFY_WIDTH, NOTIFY_HEIGHT, FB_RGB(5, 5, 5));
 
         
         fb_fill_rect(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, NOTIFY_BG);
@@ -88,8 +88,8 @@ void gui_notify_draw(void)
         
         int cbx = x + NOTIFY_WIDTH - NOTIFY_CLOSE_SIZE - 4;
         int cby = y + 4;
-        fb_fill_rect(cbx, cby, NOTIFY_CLOSE_SIZE, NOTIFY_CLOSE_SIZE, FB_RGB(180, 50, 50));
-        fb_draw_string(cbx + 3, cby, "x", FB_COLOR_WHITE, FB_RGB(180, 50, 50));
+        fb_fill_rect(cbx, cby, NOTIFY_CLOSE_SIZE, NOTIFY_CLOSE_SIZE, FB_RGB(60, 60, 60));
+        fb_draw_string(cbx + 3, cby, "x", FB_RGB(200, 200, 200), FB_RGB(60, 60, 60));
 
         
         fb_draw_string(x + NOTIFY_PAD + 4, y + 6, notifications[i].title,

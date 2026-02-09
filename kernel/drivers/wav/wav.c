@@ -403,6 +403,20 @@ void wav_play_streaming(struct vfs_node *node, const wav_info_t *info)
         serial_puts("[WAV] Async playback started\n");
 
         if (conv_buf) kfree(conv_buf);
+
+        /* In kernel shell mode (no GUI pump), block here and poll wav_tick()
+         * until playback finishes, then restore the keyboard callback.
+         * Use sti+hlt to sleep until next interrupt so Ctrl+C/P work. */
+        if (!wav_gui_pump_fn) {
+            while (playing) {
+                wav_tick();
+                __asm__ volatile("sti; hlt" ::: "memory");
+            }
+            if (saved_kb_callback) {
+                keyboard_set_callback(saved_kb_callback);
+                saved_kb_callback = NULL;
+            }
+        }
         return;
     }
 

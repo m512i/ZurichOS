@@ -10,6 +10,7 @@
 #include <kernel/elf.h>
 #include <drivers/vga.h>
 #include <fs/vfs.h>
+#include <gui/gui_internal.h>
 #include <string.h>
 
 void cmd_ps(int argc, char **argv)
@@ -142,6 +143,14 @@ void cmd_exec(int argc, char **argv)
 {
     if (argc < 2) {
         vga_puts("Usage: exec <program>\n");
+        return;
+    }
+
+    /* exec does an IRET to Ring 3 and never returns — cannot run inside
+       the GUI terminal because it would destroy the kernel context. */
+    if (gui_running) {
+        vga_puts("exec: cannot launch programs from GUI terminal.\n");
+        vga_puts("Use the shell (exit GUI first) or run from the console.\n");
         return;
     }
     

@@ -9,10 +9,10 @@
 #include <drivers/keyboard.h>
 
 /* Screen dimensions (set at runtime) */
-#define GUI_TASKBAR_HEIGHT  28
-#define GUI_TITLEBAR_HEIGHT 24
+#define GUI_TASKBAR_HEIGHT  40
+#define GUI_TITLEBAR_HEIGHT 34
 #define GUI_BORDER_WIDTH    1
-#define GUI_CLOSE_BTN_SIZE  16
+#define GUI_CLOSE_BTN_SIZE  20
 #define GUI_MAX_WINDOWS     16
 #define GUI_MAX_TITLE       64
 
@@ -25,6 +25,18 @@
 #define WIN_FLAG_MINIMIZED  (1 << 5)
 #define WIN_FLAG_MAXIMIZED  (1 << 6)
 #define WIN_FLAG_RESIZING   (1 << 7)
+
+/* Animation types */
+#define ANIM_NONE       0
+#define ANIM_OPEN       1
+#define ANIM_CLOSE      2
+#define ANIM_MINIMIZE   3
+#define ANIM_RESTORE    4
+#define ANIM_MAXIMIZE   5
+#define ANIM_UNMAXIMIZE 6
+
+/* Animation tuning */
+#define ANIM_DURATION   6   /* ticks (frames) per animation */
 
 /* Resize edge identifiers */
 #define RESIZE_NONE         0
@@ -44,20 +56,20 @@
 #define GUI_MIN_WIN_W       120
 #define GUI_MIN_WIN_H       80
 
-/* GUI color scheme */
-#define GUI_COLOR_DESKTOP       FB_RGB(25, 25, 40)
-#define GUI_COLOR_TASKBAR       FB_RGB(20, 20, 35)
-#define GUI_COLOR_TASKBAR_TEXT  FB_RGB(200, 200, 220)
-#define GUI_COLOR_TITLEBAR      FB_RGB(60, 60, 90)
-#define GUI_COLOR_TITLEBAR_ACTIVE FB_RGB(80, 100, 160)
-#define GUI_COLOR_TITLE_TEXT    FB_RGB(220, 220, 240)
-#define GUI_COLOR_WINDOW_BG     FB_RGB(30, 30, 46)
-#define GUI_COLOR_WINDOW_BORDER FB_RGB(70, 70, 100)
-#define GUI_COLOR_CLOSE_BTN     FB_RGB(200, 60, 60)
-#define GUI_COLOR_CLOSE_HOVER   FB_RGB(240, 80, 80)
-#define GUI_COLOR_CLOCK_TEXT    FB_RGB(148, 226, 213)
-#define GUI_COLOR_BTN_BG        FB_RGB(50, 50, 75)
-#define GUI_COLOR_BTN_HOVER     FB_RGB(70, 70, 100)
+/* GUI color scheme - Windows 11 inspired dark theme */
+#define GUI_COLOR_DESKTOP       FB_RGB(16, 16, 16)
+#define GUI_COLOR_TASKBAR       FB_RGB(32, 32, 32)
+#define GUI_COLOR_TASKBAR_TEXT  FB_RGB(200, 200, 200)
+#define GUI_COLOR_TITLEBAR      FB_RGB(32, 32, 32)
+#define GUI_COLOR_TITLEBAR_ACTIVE FB_RGB(40, 40, 40)
+#define GUI_COLOR_TITLE_TEXT    FB_RGB(230, 230, 230)
+#define GUI_COLOR_WINDOW_BG     FB_RGB(32, 32, 32)
+#define GUI_COLOR_WINDOW_BORDER FB_RGB(58, 58, 58)
+#define GUI_COLOR_CLOSE_BTN     FB_RGB(50, 50, 50)
+#define GUI_COLOR_CLOSE_HOVER   FB_RGB(196, 43, 28)
+#define GUI_COLOR_CLOCK_TEXT    FB_RGB(255, 255, 255)
+#define GUI_COLOR_BTN_BG        FB_RGB(45, 45, 45)
+#define GUI_COLOR_BTN_HOVER     FB_RGB(55, 55, 55)
 
 /* Window paint callback: called when window content area needs redraw */
 typedef void (*gui_paint_fn)(int win_id, int cx, int cy, int cw, int ch);
@@ -97,7 +109,22 @@ typedef struct {
 
     /* User data pointer */
     void *userdata;
+
+    /* Animation state */
+    int anim_type;        /* ANIM_NONE / ANIM_OPEN / ... */
+    int anim_tick;        /* 0..ANIM_DURATION */
+    /* Lerp geometry: animate from (ax0,ay0,aw0,ah0) to (ax1,ay1,aw1,ah1) */
+    int ax0, ay0, aw0, ah0;
+    int ax1, ay1, aw1, ah1;
 } gui_window_t;
+
+/* Helper: start a window animation */
+void gui_anim_start(int win_id, int type,
+                    int x0, int y0, int w0, int h0,
+                    int x1, int y1, int w1, int h1);
+
+/* Animation tick — advance all window animations */
+void gui_anim_tick(void);
 
 /* Initialize the GUI system */
 void gui_init(void);
@@ -151,6 +178,9 @@ void gui_icon_activate(int action);
 
 /* File Manager */
 int gui_filemanager_create(void);
+
+/* Text Editor */
+int gui_editor_create(const char *path);
 
 /* Wallpaper */
 int gui_wallpaper_load(const char *path);

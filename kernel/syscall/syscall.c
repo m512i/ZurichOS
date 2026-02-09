@@ -53,7 +53,27 @@
 #define SYS_SETSOCKOPT 63
 #define SYS_GETSOCKOPT 64
 #define SYS_SELECT  65
-#define MAX_SYSCALL 66
+#define SYS_GUI_GETINFO    100
+#define SYS_GUI_BLIT_WP    101
+#define SYS_GUI_FLIP       102
+#define SYS_GUI_MOUSE      103
+#define SYS_GUI_MOUSE_EVT  104
+#define SYS_GUI_KEY_EVT    105
+#define SYS_GUI_RTC        106
+#define SYS_GUI_WALLPAPER  107
+#define SYS_GUI_YIELD      108
+#define SYS_GUI_SETMODE    109
+#define SYS_GUI_DRAW_CHAR  110
+#define SYS_GUI_DRAW_RECT  111
+#define SYS_GUI_DRAW_STR   112
+#define SYS_GUI_DRAW_LINE  113
+#define SYS_GUI_DRAW_PIXEL 114
+#define SYS_GUI_WM_INIT    115
+#define SYS_GUI_WM_REDRAW  116
+#define SYS_GUI_WM_EVENT   117
+#define SYS_GUI_WM_FINI    118
+#define SYS_GUI_WM_CURSOR  119
+#define MAX_SYSCALL 120
 
 fd_entry_t *get_fd_table(void)
 {
@@ -178,6 +198,26 @@ static syscall_handler_t syscall_table[MAX_SYSCALL] = {
     [SYS_SETSOCKOPT] = sys_setsockopt,
     [SYS_GETSOCKOPT] = sys_getsockopt,
     [SYS_SELECT] = sys_select,
+    [SYS_GUI_GETINFO]   = sys_gui_getinfo,
+    [SYS_GUI_BLIT_WP]   = sys_gui_blit_wallpaper,
+    [SYS_GUI_FLIP]      = sys_gui_flip,
+    [SYS_GUI_MOUSE]     = sys_gui_mouse,
+    [SYS_GUI_MOUSE_EVT] = sys_gui_mouse_event,
+    [SYS_GUI_KEY_EVT]   = sys_gui_key_event,
+    [SYS_GUI_RTC]       = sys_gui_rtc,
+    [SYS_GUI_WALLPAPER] = sys_gui_wallpaper,
+    [SYS_GUI_YIELD]     = sys_gui_yield,
+    [SYS_GUI_SETMODE]   = sys_gui_setmode,
+    [SYS_GUI_DRAW_CHAR] = sys_gui_draw_char,
+    [SYS_GUI_DRAW_RECT] = sys_gui_draw_rect,
+    [SYS_GUI_DRAW_STR]  = sys_gui_draw_string,
+    [SYS_GUI_DRAW_LINE] = sys_gui_draw_line,
+    [SYS_GUI_DRAW_PIXEL] = sys_gui_draw_pixel,
+    [SYS_GUI_WM_INIT]    = sys_gui_wm_init,
+    [SYS_GUI_WM_REDRAW]  = sys_gui_wm_redraw,
+    [SYS_GUI_WM_EVENT]   = sys_gui_wm_event,
+    [SYS_GUI_WM_FINI]    = sys_gui_wm_fini,
+    [SYS_GUI_WM_CURSOR]  = sys_gui_wm_redraw_cursor,
 };
 
 static void syscall_handler(registers_t *regs)

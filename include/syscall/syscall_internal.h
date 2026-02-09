@@ -62,4 +62,25 @@ int32_t sys_setsockopt(uint32_t sockfd, uint32_t level, uint32_t optname, uint32
 int32_t sys_getsockopt(uint32_t sockfd, uint32_t level, uint32_t optname, uint32_t optval, uint32_t optlen);
 int32_t sys_select(uint32_t nfds, uint32_t readfds, uint32_t writefds, uint32_t exceptfds, uint32_t timeout);
 
+int32_t sys_gui_getinfo(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_blit_wallpaper(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_flip(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_mouse(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_mouse_event(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_key_event(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_rtc(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wallpaper(uint32_t path, uint32_t outbuf, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_yield(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_setmode(uint32_t mode, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_draw_char(uint32_t x, uint32_t y, uint32_t ch, uint32_t fg, uint32_t bg);
+int32_t sys_gui_draw_rect(uint32_t xy, uint32_t wh, uint32_t color, uint32_t mode, uint32_t arg4);
+int32_t sys_gui_draw_string(uint32_t x, uint32_t y, uint32_t str, uint32_t fg, uint32_t bg);
+int32_t sys_gui_draw_line(uint32_t x, uint32_t y, uint32_t len, uint32_t color, uint32_t dir);
+int32_t sys_gui_draw_pixel(uint32_t x, uint32_t y, uint32_t color, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wm_init(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wm_redraw(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wm_event(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wm_fini(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_wm_redraw_cursor(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
 #endif

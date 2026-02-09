@@ -563,6 +563,7 @@ static void fb_console_redraw(void)
 }
 
 extern void (*capture_callback)(char);
+extern void (*capture_color_callback)(uint32_t fg, uint32_t bg);
 
 void fb_console_set_capture(void (*fn)(char))
 {
@@ -574,6 +575,16 @@ void fb_console_clear_capture(void)
     capture_callback = NULL;
 }
 
+void fb_console_set_color_capture(void (*fn)(uint32_t, uint32_t))
+{
+    capture_color_callback = fn;
+}
+
+void fb_console_clear_color_capture(void)
+{
+    capture_color_callback = NULL;
+}
+
 static int fb_color_to_ansi_fg(uint32_t color)
 {
     if (color == FB_TERM_FG)      return 0;   
@@ -583,7 +594,7 @@ static int fb_color_to_ansi_fg(uint32_t color)
     if (color == FB_TERM_BLUE)    return 34;
     if (color == FB_TERM_MAGENTA) return 35;
     if (color == FB_TERM_CYAN)    return 36;
-    if (color == FB_RGB(205,214,244)) return 37; 
+    if (color == FB_RGB(210, 210, 210)) return 37; 
     return -1;
 }
 
@@ -732,6 +743,11 @@ void fb_console_puts(const char *str)
 
 void fb_console_set_color(uint32_t fg, uint32_t bg)
 {
+    if (capture_color_callback) {
+        capture_color_callback(fg, bg);
+        return;
+    }
+
     fb.fg_color = fg;
     fb.bg_color = bg;
 

@@ -7,6 +7,34 @@
 #include <mm/vmm.h>
 #include <mm/pmm.h>
 
+/* Interrupt-safe spinlock for heap protection (SMP + ISR safe).
+ * Saves/restores EFLAGS so nested interrupt state is preserved.
+ * The saved_flags field is only accessed by the lock holder. */
+static volatile uint32_t heap_lock = 0;
+static uint32_t heap_saved_flags = 0;
+
+static inline void heap_spin_lock(void)
+{
+    uint32_t flags;
+    __asm__ volatile("pushfl; popl %0; cli" : "=r"(flags) :: "memory");
+    while (1) {
+        uint32_t old = 1;
+        __asm__ volatile("xchgl %0, %1" : "+r"(old), "+m"(heap_lock) :: "memory");
+        if (old == 0) break;
+        __asm__ volatile("pause" ::: "memory");
+    }
+    heap_saved_flags = flags;
+}
+
+static inline void heap_spin_unlock(void)
+{
+    uint32_t flags = heap_saved_flags;
+    __asm__ volatile("" ::: "memory");
+    heap_lock = 0;
+    if (flags & 0x200)
+        __asm__ volatile("sti" ::: "memory");
+}
+
 typedef struct heap_block {
     uint32_t size;              
     uint32_t user_size;         
@@ -81,6 +109,8 @@ void *kmalloc(uint32_t size)
         return NULL;
     }
     
+    heap_spin_lock();
+
     uint32_t user_size = size;
     size = ALIGN_UP(size + GUARD_SIZE, 16);
     if (size < HEAP_MIN_SIZE) {
@@ -116,6 +146,7 @@ void *kmalloc(uint32_t size)
             if (current_allocations > peak_allocations) peak_allocations = current_allocations;
             if (bytes_allocated > peak_bytes) peak_bytes = bytes_allocated;
             
+            heap_spin_unlock();
             return ptr;
         }
         block = block->next;
@@ -124,6 +155,7 @@ void *kmalloc(uint32_t size)
     uint32_t needed = HEADER_SIZE + size;
     uint32_t old_end = heap_end;
     if (heap_expand(needed) != 0) {
+        heap_spin_unlock();
         return NULL;
     }
     
@@ -155,6 +187,7 @@ void *kmalloc(uint32_t size)
     if (current_allocations > peak_allocations) peak_allocations = current_allocations;
     if (bytes_allocated > peak_bytes) peak_bytes = bytes_allocated;
     
+    heap_spin_unlock();
     return ptr;
 }
 
@@ -190,9 +223,12 @@ void kfree(void *ptr)
         return;
     }
     
+    heap_spin_lock();
+
     heap_block_t *block = (heap_block_t *)((uint8_t *)ptr - HEADER_SIZE);
     
     if (block->magic != HEAP_MAGIC) {
+        heap_spin_unlock();
         return; 
     }
     
@@ -222,6 +258,8 @@ void kfree(void *ptr)
             block->next->prev = block->prev;
         }
     }
+
+    heap_spin_unlock();
 }
 
 void kfree_aligned(void *ptr)

@@ -230,6 +230,21 @@ int gui_wallpaper_loaded(void)
     return wallpaper_pixels != NULL;
 }
 
+uint32_t *gui_wallpaper_get_pixels(void)
+{
+    return wallpaper_pixels;
+}
+
+int gui_wallpaper_get_width(void)
+{
+    return wp_width;
+}
+
+int gui_wallpaper_get_height(void)
+{
+    return wp_height;
+}
+
 void gui_wallpaper_generate(void)
 {
     if (wallpaper_pixels) {

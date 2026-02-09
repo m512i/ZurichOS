@@ -28,6 +28,7 @@
 #include <kernel/elf.h>
 #include <drivers/ata.h>
 #include <drivers/driver.h>
+#include <kernel/sysinfo.h>
 #include <drivers/isolation.h>
 #include <syscall/syscall.h>
 #include <kernel/symbols.h>
@@ -237,6 +238,20 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     vga_puts("Registering drivers... ");
     serial_puts("[KERNEL] Registering PCI drivers\n");
     ata_pci_register();
+    vga_puts_ok();
+    vga_puts("\n");
+    boot_delay();
+
+    vga_puts("Detecting hardware... ");
+    serial_puts("[KERNEL] Detecting CPU/GPU/RAM\n");
+    sysinfo_init();
+    {
+        const sysinfo_cpu_t *ci = sysinfo_get_cpu();
+        serial_printf("[SYSINFO] CPU: %s\n", ci->brand);
+        serial_printf("[SYSINFO] RAM: %d MB\n", sysinfo_get_ram_mb());
+        const sysinfo_gpu_t *gi = sysinfo_get_gpu();
+        serial_printf("[SYSINFO] GPU: %s\n", gi->device_name);
+    }
     vga_puts_ok();
     vga_puts("\n");
     boot_delay();

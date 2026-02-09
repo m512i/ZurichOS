@@ -107,6 +107,7 @@ static uint32_t capture_pos = 0;
 static int capturing = 0;
 
 void (*capture_callback)(char) = NULL;
+void (*capture_color_callback)(uint32_t fg, uint32_t bg) = NULL;
 
 void vga_set_capture_callback(void (*fn)(char))
 {
@@ -116,6 +117,7 @@ void vga_set_capture_callback(void (*fn)(char))
 void vga_clear_capture_callback(void)
 {
     capture_callback = NULL;
+    capture_color_callback = NULL;
 }
 
 void vga_putchar_at(char c, uint8_t color, size_t x, size_t y)

@@ -22,9 +22,9 @@
 #define FB_COLOR_ORANGE         FB_RGB(255, 165, 0)
 
 
-#define FB_TERM_BG              FB_RGB(30, 30, 46)
-#define FB_TERM_FG              FB_RGB(205, 214, 244)
-#define FB_TERM_CURSOR          FB_RGB(245, 224, 220)
+#define FB_TERM_BG              FB_RGB(32, 32, 32)
+#define FB_TERM_FG              FB_RGB(210, 210, 210)
+#define FB_TERM_CURSOR          FB_RGB(255, 255, 255)
 #define FB_TERM_GREEN           FB_RGB(166, 227, 161)
 #define FB_TERM_RED             FB_RGB(243, 139, 168)
 #define FB_TERM_YELLOW          FB_RGB(249, 226, 175)

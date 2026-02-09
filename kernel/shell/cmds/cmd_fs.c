@@ -721,63 +721,14 @@ void cmd_stat(int argc, char **argv)
     vga_puts("s after boot\n");
 }
 
-static void tree_print_recursive(vfs_node_t *dir, int depth, char *prefix, int is_last __attribute__((unused)))
-{
-    if (!dir || depth > 10) return; 
-    
-    uint32_t index = 0;
-    dirent_t *entry;
-    
-    int entry_count = 0;
-    while ((entry = vfs_readdir(dir, entry_count)) != NULL) {
-        if (strcmp(entry->name, ".") != 0 && strcmp(entry->name, "..") != 0) {
-            entry_count++;
-        }
-    }
-    
-    int current = 0;
-    index = 0;
-    while ((entry = vfs_readdir(dir, index++)) != NULL) {
-        if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0) {
-            continue;
-        }
-        
-        current++;
-        int last = (current == entry_count);
-        
-        vga_puts(prefix);
-        
-        if (last) {
-            vga_puts("\\-- ");
-        } else {
-            vga_puts("|-- ");
-        }
-        
-        vga_puts(entry->name);
-        
-        vfs_node_t *child = vfs_finddir(dir, entry->name);
-        if (child && vfs_is_directory(child)) {
-            vga_puts("/\n");
-            
-            char new_prefix[256];
-            strcpy(new_prefix, prefix);
-            if (last) {
-                strcat(new_prefix, "    ");
-            } else {
-                strcat(new_prefix, "|   ");
-            }
-            
-            tree_print_recursive(child, depth + 1, new_prefix, last);
-        } else {
-            vga_puts("\n");
-        }
-    }
-}
+/* Iterative tree using an explicit stack to avoid kernel stack overflow */
+#define TREE_MAX_DEPTH 6
+#define TREE_MAX_ENTRIES 64
 
 void cmd_tree(int argc, char **argv)
 {
     vfs_node_t *dir = get_cwd();
-    
+
     if (argc >= 2) {
         if (argv[1][0] == '/') {
             dir = vfs_lookup(argv[1]);
@@ -785,19 +736,95 @@ void cmd_tree(int argc, char **argv)
             dir = vfs_finddir(get_cwd(), argv[1]);
         }
     }
-    
+
     if (!dir) {
         vga_puts("tree: directory not found\n");
         return;
     }
-    
+
     if (!vfs_is_directory(dir)) {
         vga_puts("tree: not a directory\n");
         return;
     }
-    
+
     vga_puts(".\n");
-    
-    char prefix[256] = "";
-    tree_print_recursive(dir, 0, prefix, 0);
+
+    static vfs_node_t *stk_dir[TREE_MAX_DEPTH];
+    static int stk_idx[TREE_MAX_DEPTH];
+    static int stk_count[TREE_MAX_DEPTH];
+    static int stk_current[TREE_MAX_DEPTH];
+    static int stk_is_last[TREE_MAX_DEPTH];
+    int depth = 0;
+
+    stk_dir[0] = dir;
+    stk_idx[0] = 0;
+    stk_current[0] = 0;
+    stk_is_last[0] = 1;
+
+    {
+        int cnt = 0;
+        uint32_t ci = 0;
+        dirent_t *ce;
+        while ((ce = vfs_readdir(dir, ci)) != NULL) {
+            ci++;
+            if (strcmp(ce->name, ".") != 0 && strcmp(ce->name, "..") != 0)
+                cnt++;
+        }
+        stk_count[0] = cnt;
+    }
+
+    while (depth >= 0) {
+        dirent_t *entry = vfs_readdir(stk_dir[depth], stk_idx[depth]);
+        if (!entry) {
+            depth--;
+            continue;
+        }
+        stk_idx[depth]++;
+
+        if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0)
+            continue;
+
+        stk_current[depth]++;
+        int last = (stk_current[depth] == stk_count[depth]);
+
+        for (int d = 0; d < depth; d++) {
+            if (stk_is_last[d])
+                vga_puts("    ");
+            else
+                vga_puts("|   ");
+        }
+
+        if (last)
+            vga_puts("\\-- ");
+        else
+            vga_puts("|-- ");
+
+        vga_puts(entry->name);
+
+        vfs_node_t *child = vfs_finddir(stk_dir[depth], entry->name);
+        if (child && vfs_is_directory(child) && depth + 1 < TREE_MAX_DEPTH) {
+            vga_puts("/\n");
+
+            int cnt = 0;
+            uint32_t ci = 0;
+            dirent_t *ce;
+            while ((ce = vfs_readdir(child, ci)) != NULL) {
+                ci++;
+                if (strcmp(ce->name, ".") != 0 && strcmp(ce->name, "..") != 0)
+                    cnt++;
+            }
+
+            depth++;
+            stk_dir[depth] = child;
+            stk_idx[depth] = 0;
+            stk_count[depth] = cnt;
+            stk_current[depth] = 0;
+            stk_is_last[depth] = last;
+        } else {
+            if (child && vfs_is_directory(child))
+                vga_puts("/\n");
+            else
+                vga_puts("\n");
+        }
+    }
 }

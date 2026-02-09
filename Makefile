@@ -83,7 +83,8 @@ KERNEL_C_SRC := $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/process/*.c) \
                 $(wildcard $(KERNEL_DIR)/core/*.c) \
                 $(wildcard $(KERNEL_DIR)/security/*.c) \
-                $(wildcard $(KERNEL_DIR)/gui/*.c)
+                $(wildcard $(KERNEL_DIR)/gui/*.c) \
+                $(wildcard $(KERNEL_DIR)/kernel/*.c)
 KERNEL_ASM_SRC := $(wildcard $(KERNEL_DIR)/arch/x86/*.asm) \
                   $(wildcard $(KERNEL_DIR)/sched/*.asm) \
                   $(wildcard $(KERNEL_DIR)/smp/*.asm)
@@ -103,14 +104,16 @@ USER_SERVICES :=
 USER_INIT := init
 USER_SHELL := shell
 USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc
+USER_DESKTOP := desktop
 
 USER_UTILS_ELF := $(patsubst %,usermode/test/%.elf,$(USER_UTILS))
 USER_SERVICES_ELF := $(patsubst %,usermode/services/%.elf,$(USER_SERVICES))
 USER_INIT_ELF := $(patsubst %,usermode/init/%.elf,$(USER_INIT))
 USER_SHELL_ELF := $(patsubst %,usermode/shell/%.elf,$(USER_SHELL))
 USER_BIN_ELF := $(patsubst %,usermode/bin/%.elf,$(USER_BIN))
+USER_DESKTOP_ELF := $(patsubst %,usermode/desktop/%.elf,$(USER_DESKTOP))
 
-USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF) $(USER_BIN_ELF)
+USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF) $(USER_BIN_ELF) $(USER_DESKTOP_ELF)
 
 ULIBC_CFLAGS := -m32 -ffreestanding -nostdlib -fno-stack-protector -fno-builtin -Wall -Wextra
 ULIBC_SRC := usermode/lib/libc/stdio.c usermode/lib/libc/string.c usermode/lib/libc/stdlib.c usermode/lib/libc/unistd.c
@@ -160,6 +163,12 @@ usermode/init/%.elf: usermode/init/%.c
 usermode/shell/%.elf: usermode/shell/%.c
 	@echo "CC $<"
 	@$(CC) -m32 -ffreestanding -nostdlib -fno-stack-protector -o $@ $< -T usermode/link.ld
+
+usermode/desktop/%.elf: usermode/desktop/%.c $(UCRT0_OBJ) $(ULIBC_LIB)
+	@echo "DESKTOP $<"
+	@mkdir -p $(BUILD_DIR)/usermode/desktop
+	@$(CC) $(ULIBC_CFLAGS) -c -o $(BUILD_DIR)/usermode/desktop/$*.o $<
+	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/desktop/$*.o $(ULIBC_LIB)
 
 usermode/test/%.elf: usermode/test/%.cpp
 	@echo "CXX $<"
@@ -216,6 +225,10 @@ copy-progs: $(USER_ELFS)
 			mcopy -D o -i disks/fat32disk.img $$elf ::bin/$$filename; \
 		done; \
 		for elf in $(USER_BIN_ELF); do \
+			filename=$$(basename $$elf .elf); \
+			mcopy -D o -i disks/fat32disk.img $$elf ::bin/$$filename; \
+		done; \
+		for elf in $(USER_DESKTOP_ELF); do \
 			filename=$$(basename $$elf .elf); \
 			mcopy -D o -i disks/fat32disk.img $$elf ::bin/$$filename; \
 		done; \
@@ -379,6 +392,7 @@ clean:
 	rm -f usermode/shell/*.elf
 	rm -f usermode/services/*.elf
 	rm -f usermode/bin/*.elf
+	rm -f usermode/desktop/*.elf
 
 help:
 	@echo "ZurichOS Build System"

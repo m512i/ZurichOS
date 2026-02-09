@@ -3,6 +3,7 @@
  */
 
 #include <gui/gui_internal.h>
+#include <gui/gui_cursor.h>
 #include <drivers/wav.h>
 
 
@@ -14,21 +15,26 @@ static int next_term_x = 120, next_term_y = 60;
 static menu_item_t start_items[] = {
     {"  Terminal      ", ACT_TERMINAL},
     {"  File Manager  ", ACT_FILEMANAGER},
+    {"  Notepad       ", ACT_EDITOR},
     {"  System Monitor", ACT_SYSMON},
     {"  About         ", ACT_ABOUT},
     {"  Log Out       ", ACT_LOGOUT},
 };
-#define START_ITEM_COUNT 5
+#define START_ITEM_COUNT 6
 
 static menu_item_t ctx_items[] = {
     {"  New Terminal  ", ACT_TERMINAL},
     {"  File Manager  ", ACT_FILEMANAGER},
+    {"  Notepad       ", ACT_EDITOR},
     {"  System Monitor", ACT_SYSMON},
     {"  About ZurichOS", ACT_ABOUT},
 };
-#define CTX_ITEM_COUNT 4
+#define CTX_ITEM_COUNT 5
 
 
+
+static int prev_cx = -1, prev_cy = -1;
+static int prev_hot_x = 0, prev_hot_y = 0;
 
 void gui_redraw_all(void)
 {
@@ -45,8 +51,15 @@ void gui_redraw_all(void)
     gui_draw_taskbar();
 
     if (gui_menu_active == MENU_START) {
-        int my = gui_screen_h - GUI_TASKBAR_HEIGHT - (START_ITEM_COUNT * 20 + 4);
-        gui_draw_menu(start_items, START_ITEM_COUNT, 2, my);
+        int sm_h = START_ITEM_COUNT * 28 + 12;
+        int my = gui_screen_h - GUI_TASKBAR_HEIGHT - sm_h;
+        
+        int sm_start_w = 40, sm_n = 0;
+        for (int ii = 0; ii < gui_window_count; ii++)
+            if (gui_windows[gui_window_order[ii]].id != -1) sm_n++;
+        int sm_cw = sm_start_w + (sm_n > 0 ? 8 + sm_n * 46 : 0);
+        int sm_x = (gui_screen_w - sm_cw) / 2;
+        gui_draw_menu(start_items, START_ITEM_COUNT, sm_x, my);
     } else if (gui_menu_active == MENU_CONTEXT) {
         gui_draw_menu(ctx_items, CTX_ITEM_COUNT, gui_menu_x, gui_menu_y);
     }
@@ -54,10 +67,72 @@ void gui_redraw_all(void)
     
     gui_notify_draw();
 
-    mouse_state_t *ms = mouse_get_state();
-    gui_draw_cursor(ms->x, ms->y);
+    
+    {
+        mouse_state_t *ms = mouse_get_state();
+        const cursor_def_t *cur = gui_cursor_get_current();
+        prev_cx = ms->x;
+        prev_cy = ms->y;
+        prev_hot_x = cur->hot_x;
+        prev_hot_y = cur->hot_y;
+    }
 
     gui_needs_redraw = 0;
+    gui_cursor_dirty = 0;
+}
+
+
+void gui_redraw_cursor_only(void)
+{
+    mouse_state_t *ms = mouse_get_state();
+    int nx = ms->x, ny = ms->y;
+
+    
+    {
+        const cursor_def_t *cur = gui_cursor_get_current();
+        if (nx == prev_cx && ny == prev_cy &&
+            cur->hot_x == prev_hot_x && cur->hot_y == prev_hot_y) {
+            gui_cursor_dirty = 0;
+            return;
+        }
+    }
+
+    framebuffer_t *fb = fb_get_info();
+    if (!fb || !fb->back_buffer || fb->back_buffer == fb->addr) {
+        
+        gui_needs_redraw = 1;
+        gui_cursor_dirty = 0;
+        return;
+    }
+
+    
+    if (prev_cx >= 0) {
+        int ox = prev_cx - prev_hot_x;
+        int oy = prev_cy - prev_hot_y;
+        int rw = CURSOR_W, rh = CURSOR_H;
+        uint32_t stride = fb->pitch >> 2;
+        for (int dy = 0; dy < rh; dy++) {
+            int py = oy + dy;
+            if (py < 0 || py >= (int)fb->height) continue;
+            int sx = ox, cw = rw;
+            if (sx < 0) { cw += sx; sx = 0; }
+            if (sx + cw > (int)fb->width) cw = (int)fb->width - sx;
+            if (cw > 0) memcpy(&fb->addr[py * stride + sx],
+                               &fb->back_buffer[py * stride + sx], cw * 4);
+        }
+    }
+
+    
+    gui_cursor_draw(fb->addr, fb->pitch, nx, ny, (int)fb->width, (int)fb->height);
+
+    {
+        const cursor_def_t *cur = gui_cursor_get_current();
+        prev_cx = nx;
+        prev_cy = ny;
+        prev_hot_x = cur->hot_x;
+        prev_hot_y = cur->hot_y;
+    }
+    gui_cursor_dirty = 0;
 }
 
 
@@ -85,6 +160,9 @@ static void do_menu_action(int action)
     case ACT_FILEMANAGER:
         gui_filemanager_create();
         break;
+    case ACT_EDITOR:
+        gui_editor_create(NULL);
+        break;
     case ACT_LOGOUT:
         gui_running = 0;
         break;
@@ -104,11 +182,12 @@ static int resizing_win = -1;
 
 static int menu_hit_test(int mx, int my, int item_count)
 {
-    int item_h = 20;
-    int mh = item_count * item_h + 4;
-    int mw = 140;
+    int item_h = 28;
+    int pad = 6;
+    int mh = item_count * item_h + pad * 2;
+    int mw = 200;
     if (!gui_point_in_rect(mx, my, gui_menu_x, gui_menu_y, mw, mh)) return -1;
-    int idx = (my - gui_menu_y - 2) / item_h;
+    int idx = (my - gui_menu_y - pad) / item_h;
     if (idx < 0 || idx >= item_count) return -1;
     return idx;
 }
@@ -144,37 +223,49 @@ void gui_handle_mouse(mouse_event_t *ev)
         
         if (my >= gui_screen_h - GUI_TASKBAR_HEIGHT) {
             
-            if (gui_point_in_rect(mx, my, 2, gui_screen_h - GUI_TASKBAR_HEIGHT + 2, 44, GUI_TASKBAR_HEIGHT - 4)) {
+            
+            int start_w = 40, btn_w = 44, btn_gap = 2;
+            int n_btns = 0;
+            for (int ii = 0; ii < gui_window_count; ii++)
+                if (gui_windows[gui_window_order[ii]].id != -1) n_btns++;
+            int center_w = start_w + (n_btns > 0 ? 8 + n_btns * (btn_w + btn_gap) : 0);
+            int tb_cx = (gui_screen_w - center_w) / 2;
+            int tb_sy = gui_screen_h - GUI_TASKBAR_HEIGHT + 6;
+            int tb_sh = GUI_TASKBAR_HEIGHT - 12;
+
+            
+            if (gui_point_in_rect(mx, my, tb_cx, tb_sy, start_w, tb_sh)) {
                 gui_menu_active = (gui_menu_active == MENU_START) ? MENU_NONE : MENU_START;
                 gui_menu_hover = -1;
                 gui_needs_redraw = 1;
                 return;
             }
             
-            int bx = 56;
+            int abx = tb_cx + start_w + 8;
             for (int i = 0; i < gui_window_count; i++) {
                 int wid = gui_window_order[i];
                 if (gui_windows[wid].id == -1) continue;
-                if (gui_point_in_rect(mx, my, bx, gui_screen_h - GUI_TASKBAR_HEIGHT + 2, 140, GUI_TASKBAR_HEIGHT - 4)) {
-                    if (wid == gui_focused_id && !(gui_windows[wid].flags & WIN_FLAG_MINIMIZED)) {
-                        gui_windows[wid].flags |= WIN_FLAG_MINIMIZED;
-                        gui_windows[wid].flags &= ~WIN_FLAG_FOCUSED;
-                        gui_focused_id = -1;
-                        for (int j = gui_window_count - 1; j >= 0; j--) {
-                            int jid = gui_window_order[j];
-                            if (gui_windows[jid].id != -1 && !(gui_windows[jid].flags & WIN_FLAG_MINIMIZED)) {
-                                gui_focus_window(jid);
-                                break;
-                            }
-                        }
+                if (gui_point_in_rect(mx, my, abx, tb_sy, btn_w, tb_sh)) {
+                    gui_window_t *tw = &gui_windows[wid];
+                    if (tw->anim_type != ANIM_NONE) { abx += btn_w + btn_gap; continue; }
+                    if (wid == gui_focused_id && !(tw->flags & WIN_FLAG_MINIMIZED)) {
+                        
+                        int tbx = abx + btn_w/2, tby = gui_screen_h - GUI_TASKBAR_HEIGHT/2;
+                        gui_anim_start(wid, ANIM_MINIMIZE,
+                                       tw->x, tw->y, tw->w, tw->h,
+                                       tbx - 20, tby - 10, 40, 20);
                     } else {
-                        gui_windows[wid].flags &= ~WIN_FLAG_MINIMIZED;
+                        
+                        int tbx = abx + btn_w/2, tby = gui_screen_h - GUI_TASKBAR_HEIGHT/2;
+                        gui_anim_start(wid, ANIM_RESTORE,
+                                       tbx - 20, tby - 10, 40, 20,
+                                       tw->x, tw->y, tw->w, tw->h);
                         gui_focus_window(wid);
                     }
                     gui_needs_redraw = 1;
                     return;
                 }
-                bx += 143;
+                abx += btn_w + btn_gap;
             }
             return;
         }
@@ -190,27 +281,30 @@ void gui_handle_mouse(mouse_event_t *ev)
                 return;
             }
             if (gui_in_minimize_btn(w, mx, my)) {
-                w->flags |= WIN_FLAG_MINIMIZED;
+                if (w->anim_type == ANIM_NONE) {
+                    
+                    int tbx = gui_screen_w / 2, tby = gui_screen_h - GUI_TASKBAR_HEIGHT / 2;
+                    gui_anim_start(wid, ANIM_MINIMIZE,
+                                   w->x, w->y, w->w, w->h,
+                                   tbx - 20, tby - 10, 40, 20);
+                }
                 gui_needs_redraw = 1;
                 return;
             }
             if (gui_in_maximize_btn(w, mx, my)) {
+                if (w->anim_type != ANIM_NONE) { gui_needs_redraw = 1; return; }
                 if (w->flags & WIN_FLAG_MAXIMIZED) {
-                    w->x = w->saved_x;
-                    w->y = w->saved_y;
-                    w->w = w->saved_w;
-                    w->h = w->saved_h;
-                    w->flags &= ~WIN_FLAG_MAXIMIZED;
+                    
+                    gui_anim_start(wid, ANIM_UNMAXIMIZE,
+                                   w->x, w->y, w->w, w->h,
+                                   w->saved_x, w->saved_y, w->saved_w, w->saved_h);
                 } else {
-                    w->saved_x = w->x;
-                    w->saved_y = w->y;
-                    w->saved_w = w->w;
-                    w->saved_h = w->h;
-                    w->x = 0;
-                    w->y = 0;
-                    w->w = gui_screen_w;
-                    w->h = gui_screen_h - GUI_TASKBAR_HEIGHT;
-                    w->flags |= WIN_FLAG_MAXIMIZED;
+                    
+                    w->saved_x = w->x; w->saved_y = w->y;
+                    w->saved_w = w->w; w->saved_h = w->h;
+                    gui_anim_start(wid, ANIM_MAXIMIZE,
+                                   w->x, w->y, w->w, w->h,
+                                   0, 0, gui_screen_w, gui_screen_h - GUI_TASKBAR_HEIGHT);
                 }
                 gui_needs_redraw = 1;
                 return;
@@ -311,7 +405,8 @@ void gui_handle_mouse(mouse_event_t *ev)
 
     
     if (ev->type == MOUSE_EVENT_DRAG || ev->type == MOUSE_EVENT_MOVE) {
-        gui_needs_redraw = 1;
+        
+        if (!gui_needs_redraw) gui_cursor_dirty = 1;
 
         
         if (ev->type == MOUSE_EVENT_DRAG) {
@@ -345,7 +440,7 @@ void gui_handle_mouse(mouse_event_t *ev)
 
             w->x = nx; w->y = ny;
             w->w = nw; w->h = nh;
-            
+            gui_needs_redraw = 1;
         }
 
         if (dragging_win >= 0 && (ev->buttons & MOUSE_BUTTON_LEFT)) {
@@ -357,6 +452,7 @@ void gui_handle_mouse(mouse_event_t *ev)
             if (w->x + w->w > gui_screen_w) w->x = gui_screen_w - w->w;
             if (w->y + w->h > gui_screen_h - GUI_TASKBAR_HEIGHT)
                 w->y = gui_screen_h - GUI_TASKBAR_HEIGHT - w->h;
+            gui_needs_redraw = 1;
         }
 
         
@@ -389,6 +485,60 @@ void gui_handle_mouse(mouse_event_t *ev)
             }
         }
         if (gui_hover_close_win != old_hover) gui_needs_redraw = 1;
+
+        
+        {
+            int new_cursor = CURSOR_ARROW;
+
+            if (dragging_win >= 0) {
+                new_cursor = CURSOR_MOVE;
+            } else if (resizing_win >= 0) {
+                int edge = gui_windows[resizing_win].resize_edge;
+                if (edge == RESIZE_LEFT || edge == RESIZE_RIGHT)
+                    new_cursor = CURSOR_RESIZE_H;
+                else if (edge == RESIZE_TOP || edge == RESIZE_BOTTOM)
+                    new_cursor = CURSOR_RESIZE_V;
+                else
+                    new_cursor = CURSOR_RESIZE_DIAG;
+            } else {
+                
+                int wid = gui_window_at(mx, my);
+                if (wid >= 0) {
+                    gui_window_t *w = &gui_windows[wid];
+                    int edge = gui_resize_edge(w, mx, my);
+                    if (edge != 0 && (w->flags & WIN_FLAG_RESIZABLE) &&
+                        !(w->flags & WIN_FLAG_MAXIMIZED)) {
+                        if (edge == RESIZE_LEFT || edge == RESIZE_RIGHT)
+                            new_cursor = CURSOR_RESIZE_H;
+                        else if (edge == RESIZE_TOP || edge == RESIZE_BOTTOM)
+                            new_cursor = CURSOR_RESIZE_V;
+                        else
+                            new_cursor = CURSOR_RESIZE_DIAG;
+                    } else if (gui_in_close_btn(w, mx, my) ||
+                               gui_in_minimize_btn(w, mx, my) ||
+                               gui_in_maximize_btn(w, mx, my)) {
+                        new_cursor = CURSOR_HAND;
+                    } else if (gui_in_titlebar(w, mx, my)) {
+                        new_cursor = CURSOR_ARROW;
+                    } else {
+                        
+                        new_cursor = CURSOR_ARROW;
+                    }
+                } else if (gui_menu_active != MENU_NONE) {
+                    new_cursor = CURSOR_ARROW;
+                } else {
+                    
+                    int ty = gui_screen_h - GUI_TASKBAR_HEIGHT;
+                    if (my >= ty) {
+                        new_cursor = CURSOR_HAND;  
+                    } else {
+                        new_cursor = CURSOR_ARROW;
+                    }
+                }
+            }
+
+            gui_cursor_set_state(new_cursor);
+        }
     }
 }
 

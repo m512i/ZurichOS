@@ -74,6 +74,25 @@ void cmd_uptime(int argc, char **argv)
     vga_puts(" Hz)\n");
 }
 
+static const uint32_t vga_to_rgb[16] = {
+    0x00202020, 
+    0x00D23C3C, 
+    0x0050C878, 
+    0x00E6BE32, 
+    0x00648CE6, 
+    0x00C864DC, 
+    0x0064DCDC, 
+    0x00C8C8C8, 
+    0x00505050, 
+    0x00F05050, 
+    0x0078F0A0, 
+    0x00FFE650, 
+    0x008CB4FF, 
+    0x00F08CFF, 
+    0x0094E2D5, 
+    0x00F0F0F0, 
+};
+
 void cmd_color(int argc, char **argv)
 {
     if (argc < 2) {
@@ -95,6 +114,8 @@ void cmd_color(int argc, char **argv)
     
     if (color > 15) color = 15;
     vga_setcolor(vga_entry_color(color, VGA_COLOR_BLACK));
+    /* Also update framebuffer console color so GUI terminal picks it up */
+    fb_console_set_color(vga_to_rgb[color], 0x00202020);
     vga_puts("Color changed.\n");
 }
 
@@ -367,7 +388,7 @@ void cmd_neofetch(int argc, char **argv)
                 break;
             case 16: {
                 uint32_t bright[] = {
-                    FB_RGB(30, 30, 46),
+                    FB_RGB(70, 70, 70),
                     FB_RGB(243, 139, 168),
                     FB_RGB(166, 227, 161),
                     FB_RGB(249, 226, 175),
@@ -385,14 +406,14 @@ void cmd_neofetch(int argc, char **argv)
             }
             case 17: {
                 uint32_t dark[] = {
-                    FB_RGB(17, 17, 27),
-                    FB_RGB(180, 99, 122),
-                    FB_RGB(116, 160, 112),
-                    FB_RGB(180, 163, 126),
-                    FB_RGB(96, 126, 175),
-                    FB_RGB(143, 116, 173),
-                    FB_RGB(103, 158, 149),
-                    FB_RGB(147, 153, 178),
+                    FB_RGB(40, 40, 40),
+                    FB_RGB(210, 120, 145),
+                    FB_RGB(140, 190, 135),
+                    FB_RGB(210, 190, 150),
+                    FB_RGB(120, 155, 210),
+                    FB_RGB(175, 145, 205),
+                    FB_RGB(130, 190, 180),
+                    FB_RGB(175, 180, 205),
                 };
                 for (int c = 0; c < 8; c++) {
                     fb_console_set_color(dark[c], dark[c]);

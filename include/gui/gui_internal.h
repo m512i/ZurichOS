@@ -22,6 +22,7 @@ extern int gui_focused_id;
 extern int gui_screen_w, gui_screen_h;
 extern int gui_running;
 extern int gui_needs_redraw;
+extern int gui_cursor_dirty;      
 extern int gui_hover_close_win;
 
 
@@ -34,8 +35,8 @@ extern int gui_menu_x, gui_menu_y;
 extern int gui_menu_hover;
 
 
-#define WIN_BTN_SIZE 16
-#define WIN_BTN_PAD  4
+#define WIN_BTN_SIZE 14
+#define WIN_BTN_PAD  8
 
 
 typedef struct {
@@ -48,6 +49,7 @@ typedef struct {
 #define ACT_LOGOUT      3
 #define ACT_SYSMON      4
 #define ACT_FILEMANAGER 5
+#define ACT_EDITOR      6
 
 
 void gui_draw_desktop(void);
@@ -71,5 +73,6 @@ void gui_handle_key(key_event_t *ev);
 
 
 void gui_about_paint(int win_id, int cx, int cy, int cw, int ch);
+void gui_redraw_cursor_only(void);
 
 #endif

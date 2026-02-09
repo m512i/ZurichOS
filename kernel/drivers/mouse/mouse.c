@@ -12,10 +12,9 @@
 #define MOUSE_STATUS_OUTPUT 0x01
 #define MOUSE_STATUS_INPUT  0x02
 
-#define CURSOR_W 12
-#define CURSOR_H 19
-
-static const uint8_t cursor_bitmap[CURSOR_H][CURSOR_W] = {
+#define MCUR_W 12
+#define MCUR_H 19
+static const uint8_t mcur_bmp[MCUR_H][MCUR_W] = {
     {1,0,0,0,0,0,0,0,0,0,0,0},
     {1,1,0,0,0,0,0,0,0,0,0,0},
     {1,2,1,0,0,0,0,0,0,0,0,0},
@@ -62,7 +61,7 @@ static int cursor_visible = 0;
 static int cursor_drawn = 0;
 static int32_t drawn_x = 0;
 static int32_t drawn_y = 0;
-static uint32_t cursor_save[CURSOR_W * CURSOR_H];
+static uint32_t cursor_save[MCUR_W * MCUR_H];
 
 static mouse_event_t event_queue[MOUSE_EVENT_QUEUE_SIZE];
 static volatile uint32_t eq_head = 0;
@@ -83,8 +82,8 @@ static void mouse_draw_cursor(int32_t x, int32_t y);
 static void mouse_vram_pre(void)
 {
     if (cursor_drawn) {
-        fb_dirty_mark(drawn_x, drawn_y, CURSOR_W, CURSOR_H);
-        fb_dirty_mark(state.x, state.y, CURSOR_W, CURSOR_H);
+        fb_dirty_mark(drawn_x, drawn_y, MCUR_W, MCUR_H);
+        fb_dirty_mark(state.x, state.y, MCUR_W, MCUR_H);
         cursor_drawn = 0;
     }
 }
@@ -136,22 +135,22 @@ static void mouse_save_under(int32_t x, int32_t y)
 {
     if (!fb_is_available()) return;
     framebuffer_t *info = fb_get_info();
-    if (!info || !info->back_buffer) return;
+    if (!info || !info->addr) return;
 
     uint32_t stride = info->pitch >> 2;
-    uint32_t *buf = info->back_buffer;
+    uint32_t *vram = info->addr;
     int idx = 0;
 
-    for (int dy = 0; dy < CURSOR_H; dy++) {
+    for (int dy = 0; dy < MCUR_H; dy++) {
         int py = y + dy;
         if (py < 0 || py >= (int)info->height) {
-            idx += CURSOR_W;
+            idx += MCUR_W;
             continue;
         }
-        for (int dx = 0; dx < CURSOR_W; dx++) {
+        for (int dx = 0; dx < MCUR_W; dx++) {
             int px = x + dx;
             if (px >= 0 && px < (int)info->width) {
-                cursor_save[idx] = buf[py * stride + px];
+                cursor_save[idx] = vram[py * stride + px];
             } else {
                 cursor_save[idx] = 0;
             }
@@ -170,13 +169,13 @@ static void mouse_restore_under(int32_t x, int32_t y)
     uint32_t *vram = info->addr;
     int idx = 0;
 
-    for (int dy = 0; dy < CURSOR_H; dy++) {
+    for (int dy = 0; dy < MCUR_H; dy++) {
         int py = y + dy;
         if (py < 0 || py >= (int)info->height) {
-            idx += CURSOR_W;
+            idx += MCUR_W;
             continue;
         }
-        for (int dx = 0; dx < CURSOR_W; dx++) {
+        for (int dx = 0; dx < MCUR_W; dx++) {
             int px = x + dx;
             if (px >= 0 && px < (int)info->width) {
                 vram[py * stride + px] = cursor_save[idx];
@@ -193,21 +192,15 @@ static void mouse_draw_cursor(int32_t x, int32_t y)
     if (!info || !info->addr) return;
 
     uint32_t stride = info->pitch >> 2;
-    uint32_t *vram = info->addr;
-
-    for (int dy = 0; dy < CURSOR_H; dy++) {
+    for (int dy = 0; dy < MCUR_H; dy++) {
         int py = y + dy;
         if (py < 0 || py >= (int)info->height) continue;
-        for (int dx = 0; dx < CURSOR_W; dx++) {
+        for (int dx = 0; dx < MCUR_W; dx++) {
             int px = x + dx;
             if (px < 0 || px >= (int)info->width) continue;
-
-            uint8_t pixel = cursor_bitmap[dy][dx];
-            if (pixel == 1) {
-                vram[py * stride + px] = 0xFF000000;
-            } else if (pixel == 2) {
-                vram[py * stride + px] = 0xFFFFFFFF;
-            }
+            uint8_t val = mcur_bmp[dy][dx];
+            if (val == 1) info->addr[py * stride + px] = 0xFF000000;
+            else if (val == 2) info->addr[py * stride + px] = 0xFFFFFFFF;
         }
     }
 }
@@ -322,8 +315,8 @@ static void mouse_process_packet(void)
         fb_dirty_mark(
             (drawn_x < state.x ? drawn_x : state.x),
             (drawn_y < state.y ? drawn_y : state.y),
-            (drawn_x > state.x ? drawn_x : state.x) - (drawn_x < state.x ? drawn_x : state.x) + CURSOR_W,
-            (drawn_y > state.y ? drawn_y : state.y) - (drawn_y < state.y ? drawn_y : state.y) + CURSOR_H
+            (drawn_x > state.x ? drawn_x : state.x) - (drawn_x < state.x ? drawn_x : state.x) + MCUR_W,
+            (drawn_y > state.y ? drawn_y : state.y) - (drawn_y < state.y ? drawn_y : state.y) + MCUR_H
         );
     }
 }
@@ -448,6 +441,11 @@ void mouse_set_bounds(int32_t mx, int32_t my)
 {
     max_x = mx;
     max_y = my;
+}
+
+int mouse_has_event(void)
+{
+    return eq_head != eq_tail;
 }
 
 int mouse_get_event(mouse_event_t *event)

@@ -6,20 +6,21 @@
 #include <gui/gui_internal.h>
 #include <kernel/smp.h>
 #include <kernel/scheduler.h>
+#include <kernel/sysinfo.h>
 #include <mm/pmm.h>
 #include <mm/heap.h>
 #include <drivers/framebuffer.h>
 #include <string.h>
 
 #define SYSMON_BG       GUI_COLOR_WINDOW_BG
-#define SYSMON_LABEL    FB_RGB(160, 160, 180)
-#define SYSMON_VALUE    FB_RGB(220, 220, 240)
-#define SYSMON_BAR_BG   FB_RGB(40, 40, 55)
-#define SYSMON_BAR_CPU  FB_RGB(80, 180, 120)
-#define SYSMON_BAR_MEM  FB_RGB(100, 140, 230)
-#define SYSMON_BAR_HEAP FB_RGB(200, 140, 80)
-#define SYSMON_HEADER   FB_RGB(148, 226, 213)
-#define SYSMON_DIVIDER  FB_RGB(50, 50, 70)
+#define SYSMON_LABEL    FB_RGB(150, 150, 150)
+#define SYSMON_VALUE    FB_RGB(210, 210, 210)
+#define SYSMON_BAR_BG   FB_RGB(35, 35, 35)
+#define SYSMON_BAR_CPU  FB_RGB(200, 200, 200)
+#define SYSMON_BAR_MEM  FB_RGB(170, 170, 170)
+#define SYSMON_BAR_HEAP FB_RGB(140, 140, 140)
+#define SYSMON_HEADER   FB_RGB(255, 255, 255)
+#define SYSMON_DIVIDER  FB_RGB(45, 45, 45)
 
 static void itoa_simple(uint32_t val, char *buf)
 {
@@ -57,6 +58,32 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
     
     fb_draw_string(lx, y, "System Monitor", SYSMON_HEADER, SYSMON_BG);
     y += 20;
+    fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
+    y += 8;
+
+    fb_draw_string(lx, y, "Hardware", SYSMON_HEADER, SYSMON_BG);
+    y += 18;
+
+    {
+        const sysinfo_cpu_t *ci = sysinfo_get_cpu();
+        fb_draw_string(lx, y, "CPU:", SYSMON_LABEL, SYSMON_BG);
+        fb_draw_string(val_x, y, ci->brand, SYSMON_VALUE, SYSMON_BG);
+        y += 16;
+
+        fb_draw_string(lx, y, "RAM:", SYSMON_LABEL, SYSMON_BG);
+        char rambuf[32];
+        itoa_simple(sysinfo_get_ram_mb(), rambuf);
+        strcat(rambuf, " MB");
+        fb_draw_string(val_x, y, rambuf, SYSMON_VALUE, SYSMON_BG);
+        y += 16;
+
+        const sysinfo_gpu_t *gi = sysinfo_get_gpu();
+        fb_draw_string(lx, y, "GPU:", SYSMON_LABEL, SYSMON_BG);
+        fb_draw_string(val_x, y, gi->device_name, SYSMON_VALUE, SYSMON_BG);
+        y += 16;
+    }
+
+    y += 6;
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
     y += 8;
 
