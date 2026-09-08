@@ -22,7 +22,7 @@ extern int gui_focused_id;
 extern int gui_screen_w, gui_screen_h;
 extern int gui_running;
 extern int gui_needs_redraw;
-extern int gui_cursor_dirty;      
+extern int gui_cursor_dirty;
 extern int gui_hover_close_win;
 
 
@@ -50,6 +50,8 @@ typedef struct {
 #define ACT_SYSMON      4
 #define ACT_FILEMANAGER 5
 #define ACT_EDITOR      6
+#define ACT_BROWSER     7
+#define ACT_DOOM        8
 
 
 void gui_draw_desktop(void);
@@ -74,5 +76,18 @@ void gui_handle_key(key_event_t *ev);
 
 void gui_about_paint(int win_id, int cx, int cy, int cw, int ch);
 void gui_redraw_cursor_only(void);
+
+typedef struct {
+    unsigned int type;  /* 1 = key, 2 = mouse */
+    int a, b, c, d;
+} gui_app_event_t;
+
+int gui_win_create(uint32_t pid, const char *title, int x, int y, int sw, int sh);
+int gui_win_blit(uint32_t pid, int win, const uint8_t *src, int sw, int sh);
+int gui_win_get_event(uint32_t pid, int win, gui_app_event_t *out);
+void gui_win_destroy(uint32_t pid, int win);
+int gui_win_set_title(uint32_t pid, int win, const char *title);
+int gui_win_focus(uint32_t pid, int win);
+void gui_win_cleanup_pid(uint32_t pid);
 
 #endif

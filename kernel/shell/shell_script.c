@@ -50,6 +50,10 @@ int shell_run_script(const char *path)
     int line_num = 0;
     
     while (*data) {
+        if (shell_check_interrupted()) {
+            vga_puts("\n^C (script interrupted)\n");
+            break;
+        }
         int li = 0;
         line_num++;
         

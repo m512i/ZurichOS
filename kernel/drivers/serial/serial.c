@@ -17,11 +17,13 @@ void serial_init_port(uint16_t port)
     outb(port + UART_MCR, 0x1E);
     outb(port + UART_THR, 0xAE);
 
-    if (inb(port + UART_RBR) != 0xAE) {
+    uint8_t loopback = inb(port + UART_RBR);
+
+    outb(port + UART_MCR, 0x0F);
+
+    if (loopback != 0xAE) {
         return;
     }
-    
-    outb(port + UART_MCR, 0x0F);
 }
 
 void serial_init(void)

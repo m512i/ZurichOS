@@ -408,9 +408,20 @@ void wav_play_streaming(struct vfs_node *node, const wav_info_t *info)
          * until playback finishes, then restore the keyboard callback.
          * Use sti+hlt to sleep until next interrupt so Ctrl+C/P work. */
         if (!wav_gui_pump_fn) {
-            while (playing) {
+            extern volatile int shell_interrupted;
+            while (playing && !shell_interrupted) {
                 wav_tick();
                 __asm__ volatile("sti; hlt" ::: "memory");
+            }
+            if (shell_interrupted) {
+                playing = 0;
+                paused = 0;
+                if (sb16_is_present()) {
+                    extern void sb16_stop_playback(void);
+                    sb16_stop_playback();
+                }
+                if (stream_tmp) { kfree(stream_tmp); stream_tmp = NULL; }
+                stream_node = NULL;
             }
             if (saved_kb_callback) {
                 keyboard_set_callback(saved_kb_callback);
@@ -441,7 +452,8 @@ fallback:
     uint32_t file_offset = info->data_offset;
     uint32_t data_remaining = info->data_size;
 
-    while (data_remaining > 0 && playing) {
+    extern volatile int shell_interrupted;
+    while (data_remaining > 0 && playing && !shell_interrupted) {
         uint32_t chunk = (data_remaining < 4096) ? data_remaining : 4096;
 
         int bytes_read = vfs_read(node, file_offset, chunk, buf);

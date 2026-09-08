@@ -3,6 +3,7 @@
  */
 
 #include <kernel/kernel.h>
+#include <kernel/shell.h>
 #include <shell/builtins.h>
 #include <drivers/vga.h>
 #include <drivers/serial.h>
@@ -160,6 +161,10 @@ void cmd_ping(int argc, char **argv)
     static uint16_t ping_seq = 0;
     
     for (int i = 0; i < count; i++) {
+        if (shell_check_interrupted()) {
+            vga_puts("\n^C\n");
+            break;
+        }
         ping_received = 0;
         ping_rtt = 0;
         ping_ttl = 64;
@@ -173,6 +178,7 @@ void cmd_ping(int argc, char **argv)
             net_poll();
             start++;
             if (ping_received) break;
+            if (shell_interrupted) break;
         }
         
         if (ping_received) {

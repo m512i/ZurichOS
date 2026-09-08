@@ -35,12 +35,14 @@ uint16_t ip_checksum(const void *data, uint16_t len)
     return (uint16_t)~sum;
 }
 
+static uint8_t ip_tx_buf[IP_MTU + IP_HEADER_LEN];
+
 void ip_send(uint32_t dest_ip, uint8_t protocol, const void *data, uint16_t len)
 {
     netif_t *netif = net_get_default();
     if (!netif || netif->ip == 0) return;
     
-    uint8_t packet[IP_MTU + IP_HEADER_LEN];
+    uint8_t *packet = ip_tx_buf;
     ip_header_t *hdr = (ip_header_t *)packet;
     
     hdr->ihl_version = (IP_VERSION << 4) | (IP_HEADER_LEN / 4);
@@ -70,11 +72,12 @@ void ip_send(uint32_t dest_ip, uint8_t protocol, const void *data, uint16_t len)
         arp_request(next_hop);
         
         extern void net_poll(void);
-        for (int i = 0; i < 100000; i++) {
+        for (int i = 0; i < 5000000; i++) {
             net_poll();
             if (arp_lookup(next_hop, dest_mac) == 0) {
                 break;
             }
+            for (volatile int d = 0; d < 100; d++);
         }
         
         if (arp_lookup(next_hop, dest_mac) < 0) {

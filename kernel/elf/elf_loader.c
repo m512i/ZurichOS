@@ -15,6 +15,7 @@
 #include <string.h>
 #include <arch/x86/gdt.h>
 #include <syscall/syscall.h>
+#include <mm/usrheap.h>
 
 /* UM layout - must be below 0xC0000000 for Ring 3 access */
 #define USER_STACK_TOP   0xBFFFF000
@@ -78,6 +79,8 @@ user_process_t *elf_load_from_memory(const uint8_t *data, uint32_t size)
     
     elf_phdr_t *phdrs = (elf_phdr_t *)(data + hdr->e_phoff);
     
+    uint32_t seg_top = 0;
+    
     for (int i = 0; i < hdr->e_phnum; i++) {
         if (phdrs[i].p_type == PT_LOAD) {
             uint32_t vaddr = phdrs[i].p_vaddr;  
@@ -95,6 +98,10 @@ user_process_t *elf_load_from_memory(const uint8_t *data, uint32_t size)
             
             uint32_t page_start = vaddr & ~0xFFF;
             uint32_t page_end = (vaddr + memsz + 0xFFF) & ~0xFFF;
+            
+            if (page_end > seg_top) {
+                seg_top = page_end;
+            }
             
             serial_puts("[ELF] Mapping pages from 0x");
             for (int k = 7; k >= 0; k--) {
@@ -135,6 +142,20 @@ user_process_t *elf_load_from_memory(const uint8_t *data, uint32_t size)
     proc->init_array_size = 0;
     proc->fini_array = 0;
     proc->fini_array_size = 0;
+    
+    if (seg_top > 0) {
+        usrheap_raise(seg_top);
+        serial_puts("[ELF] User break set to 0x");
+        char hb[9];
+        uint32_t b = seg_top;
+        for (int k = 7; k >= 0; k--) {
+            int nibble = (b >> (k * 4)) & 0xF;
+            hb[7-k] = nibble < 10 ? '0' + nibble : 'A' + nibble - 10;
+        }
+        hb[8] = '\0';
+        serial_puts(hb);
+        serial_puts("\n");
+    }
     
     if (hdr->e_shoff != 0 && hdr->e_shnum > 0) {
         elf_shdr_t *shdrs = (elf_shdr_t *)(data + hdr->e_shoff);
@@ -268,11 +289,22 @@ user_process_t *elf_load_from_file(const char *path)
 
 void elf_execute(user_process_t *proc)
 {
+    /* The single shared address space means loading this process maps its
+     * code/stack OVER the current process's own pages (same base VAs). If the
+     * launcher is itself a ring-3 process (e.g. the Ring-3 desktop launching
+     * Doom), its user context is destroyed by the time we return, so on exit
+     * we must NOT unwind back into it: we resume the kernel shell/GUI from a
+     * fresh stack instead (how the pre-Phase-1 model returned from programs). */
+    task_t *caller_task = task_current();
+    int caller_is_user = (caller_task && caller_task->is_user) ? 1 : 0;
+
     uint32_t pid = process_create(proc->name, 1);
+    uint32_t caller_pid = 1;
     process_t *kernel_proc = NULL;
     if (pid > 0) {
         process_set_current(pid);
         kernel_proc = process_get(pid);
+        caller_pid = kernel_proc->ppid;
         serial_puts("[ELF] Created process with PID ");
         char pidbuf[12];
         int pi = 0;
@@ -299,8 +331,8 @@ void elf_execute(user_process_t *proc)
      * When returning from UM, CPU will use this stack */
     extern void gdt_set_kernel_stack(uint32_t stack);
     
-    uint32_t *kstack_base = (uint32_t *)kmalloc(4096);
-    uint32_t kernel_stack = (uint32_t)kstack_base + 4096;
+    uint32_t *kstack_base = (uint32_t *)kmalloc(32768);
+    uint32_t kernel_stack = (uint32_t)kstack_base + 32768;
     
     if (kernel_proc) {
         kernel_proc->kernel_stack = (uint32_t)kstack_base;
@@ -348,9 +380,6 @@ void elf_execute(user_process_t *proc)
     }
     
     uint32_t user_esp = proc->stack_top;
-    
-    /* Jump to Ring 3 using IRET
-     * Stack layout for IRET: SS, ESP, EFLAGS, CS, EIP */
     uint32_t user_eip = proc->entry;
     
     serial_puts("[ELF] User ESP: 0x");
@@ -364,28 +393,149 @@ void elf_execute(user_process_t *proc)
     serial_puts("\n");
     
     serial_puts("[ELF] Jumping to user mode...\n");
-    
-    __asm__ volatile("cli");
-    
-    __asm__ volatile (
-        "movw $0x43, %%ax\n"    /* User data segment: 0x40 | RPL 3 */
-        "movw %%ax, %%ds\n"
-        "movw %%ax, %%es\n"
-        "movw %%ax, %%fs\n"
-        "movw %%ax, %%gs\n"
-        "pushl $0x43\n"         /* SS - user data segment */
-        "pushl %0\n"            /* ESP */
-        "pushl $0x202\n"        /* EFLAGS - IF=1, reserved=1 */
-        "pushl $0x3B\n"         /* CS - user code segment: 0x38 | RPL 3 */
-        "pushl %1\n"            /* EIP */
-        "iret\n"                /* Jump to Ring 3 */
-        :
-        : "r"(user_esp), "r"(user_eip)
-        : "memory", "eax"
-    );
-    
-    /* Should never reach here */
-    serial_puts("[ELF] ERROR: Returned from user mode!\n");
+
+    /* New: the process becomes a scheduler task with an ISR-style epilogue
+     * frame on its own kernel stack. The kernel driver loop (tid0, i.e. the
+     * shell/desktop that called elf_execute) parks itself the same way and
+     * re-enters the process each time the timer ISR preempts it. */
+    task_t *ut = task_alloc_user_slot(proc->name, pid);
+    if (!ut) {
+        serial_puts("[ELF] ERROR: no free scheduler task slot, aborting launch\n");
+        if (kernel_proc) {
+            if (kernel_proc->kernel_stack) {
+                kfree((void *)kernel_proc->kernel_stack);
+                kernel_proc->kernel_stack = 0;
+            }
+            if (kernel_proc->elf_proc) {
+                elf_free_process((user_process_t *)kernel_proc->elf_proc);
+                kernel_proc->elf_proc = NULL;
+            }
+        }
+        return;
+    }
+    if (kernel_proc) {
+        kernel_proc->ktask = ut;
+    }
+    task_set_current(ut);
+
+    /* Build the process's first-entry frame exactly as the CPU would leave it
+     * after an interrupt from ring 3: 32B pusha + 8B err/vec + 20B HW frame. */
+    uint32_t fb = kernel_stack - 60;
+    uint32_t *f = (uint32_t *)fb;
+    for (int w = 0; w < 8; w++) f[w] = 0;   /* edi,esi,ebp,esp,ebx,edx,ecx,eax */
+    f[8]  = 0;          /* err */
+    f[9]  = 0;          /* vec */
+    f[10] = user_eip;   /* eip */
+    f[11] = 0x3B;       /* cs  = 0x38 | RPL3 */
+    f[12] = 0x202;      /* eflags: IF enabled */
+    f[13] = user_esp;   /* user esp */
+    f[14] = 0x43;       /* ss  = 0x40 | RPL3 */
+    ut->esp = fb;
+
+    serial_puts("[USER] Entering ring 3 (preemptable task ");
+    {
+        char tbuf[12];
+        int ti = 0;
+        uint32_t tn = ut->tid;
+        if (tn == 0) tbuf[ti++] = '0';
+        else while (tn > 0) { tbuf[ti++] = '0' + (tn % 10); tn /= 10; }
+        tbuf[ti] = '\0';
+        for (int tj = 0; tj < ti / 2; tj++) { char t = tbuf[tj]; tbuf[tj] = tbuf[ti-1-tj]; tbuf[ti-1-tj] = t; }
+        serial_puts(tbuf);
+    }
+    serial_puts(")...\n");
+
+    /* Driver loop: park tid0, run the process. When the timer ISR preempts
+     * it we land right back here (still on tid0's kernel stack), run a tiny
+     * kernel slice, then re-enter the process exactly where it stopped.
+     * sys_exit resumes us here too; the process is then a zombie and we
+     * clean up and return to the caller that launched the program. */
+    for (;;) {
+        g_user_frame_base = ut->esp;
+        user_task_enter();
+
+        user_sched_slice();
+
+        if (!kernel_proc ||
+            kernel_proc->state == PROC_STATE_ZOMBIE ||
+            kernel_proc->state == PROC_STATE_UNUSED ||
+            ut->state == TASK_STATE_ZOMBIE) {
+            break;
+        }
+    }
+
+    serial_puts("[ELF] Process finished, cleaning up\n");
+
+    if (ut) {
+        task_free_user_slot(ut);
+    }
+    if (kernel_proc) {
+        kernel_proc->ktask = NULL;
+        if (kernel_proc->kernel_stack) {
+            kfree((void *)kernel_proc->kernel_stack);
+            kernel_proc->kernel_stack = 0;
+        }
+        if (kernel_proc->elf_proc) {
+            elf_free_process((user_process_t *)kernel_proc->elf_proc);
+            kernel_proc->elf_proc = NULL;
+        }
+        kernel_proc->state = PROC_STATE_UNUSED;
+    }
+
+    task_set_current(task_primary());
+    process_set_current(caller_pid);
+
+    /* Restore the TSS kernel stack to the caller's own stack so any ring-3
+     * transition after the freed process's stack is gone still has a valid
+     * ESP0 (otherwise the next int 0x80 would use freed memory). */
+    {
+        process_t *caller_proc = process_get(caller_pid);
+        if (caller_proc && caller_proc->kernel_stack) {
+            gdt_set_kernel_stack((uint32_t)caller_proc->kernel_stack + 32768);
+        }
+    }
+
+    if (caller_is_user) {
+        /* The launching ring-3 process's code/stack pages were overwritten by
+         * this process's image: do NOT unwind back into it. Resume the shell
+         * / kernel GUI from a fresh stack, as done before Phase 1. */
+        extern void shell_run(void);
+        extern void gui_resume_shell(void);
+        extern int syscall_gui_is_wm_active(void);
+
+        serial_puts("[ELF] Launcher was a user process, resuming shell/GUI\n");
+
+        void (*resume_fn)(void) = shell_run;
+        if (syscall_gui_is_wm_active()) {
+            resume_fn = gui_resume_shell;
+        }
+
+        extern void *kmalloc(uint32_t size);
+        uint32_t new_stack = (uint32_t)kmalloc(8192) + 8192;
+
+        __asm__ volatile (
+            "mov $0x10, %%ax\n"
+            "mov %%ax, %%ds\n"
+            "mov %%ax, %%es\n"
+            "mov %%ax, %%fs\n"
+            "mov %%ax, %%gs\n"
+            "mov %%ax, %%ss\n"
+            "mov %0, %%esp\n"
+            "mov %0, %%ebp\n"
+            "sti\n"
+            "jmp *%1\n"
+            :
+            : "r"(new_stack), "r"(resume_fn)
+            : "eax", "memory"
+        );
+
+        cli();
+        for (;;) {
+            __asm__ volatile("hlt");
+        }
+    }
+
+    return;
 }
 
 void elf_free_process(user_process_t *proc)

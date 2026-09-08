@@ -46,6 +46,12 @@ int32_t sys_mmap_handler(uint32_t addr, uint32_t length, uint32_t prot, uint32_t
 int32_t sys_munmap_handler(uint32_t addr, uint32_t length, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_mprotect_handler(uint32_t addr, uint32_t length, uint32_t prot, uint32_t arg3, uint32_t arg4);
 int32_t sys_brk_handler(uint32_t addr, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_getdents(uint32_t fd, uint32_t buf, uint32_t count, uint32_t arg3, uint32_t arg4);
+int32_t sys_chdir(uint32_t path, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_getcwd(uint32_t buf, uint32_t size, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_mkdir(uint32_t path, uint32_t mode, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_rmdir(uint32_t path, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_unlink(uint32_t path, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 
 int32_t sys_socket(uint32_t domain, uint32_t type, uint32_t protocol, uint32_t arg3, uint32_t arg4);
 int32_t sys_bind(uint32_t sockfd, uint32_t addr, uint32_t addrlen, uint32_t arg3, uint32_t arg4);
@@ -82,5 +88,21 @@ int32_t sys_gui_wm_redraw(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t 
 int32_t sys_gui_wm_event(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_gui_wm_fini(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_gui_wm_redraw_cursor(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_blit(uint32_t src, uint32_t sw, uint32_t sh, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_gui_wm_pump(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_gui_win_create(uint32_t title, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+int32_t sys_gui_win_blit(uint32_t win, uint32_t src, uint32_t sw, uint32_t sh, uint32_t arg4);
+int32_t sys_gui_win_event(uint32_t win, uint32_t buf, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_win_close(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_win_set_title(uint32_t win, uint32_t title, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_win_focus(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_get_ticks(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_sleep(uint32_t ms, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
+int syscall_gui_is_wm_active(void);
+void gui_resume_shell(void);
 
 #endif

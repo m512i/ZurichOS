@@ -6,6 +6,7 @@
 #include <gui/gui.h>
 #include <gui/gui_internal.h>
 #include <fs/vfs.h>
+#include <kernel/elf.h>
 #include <mm/heap.h>
 #include <string.h>
 
@@ -130,7 +131,7 @@ typedef struct {
     int entry_count;
     int cursor;
     int scroll_offset;
-    
+
     int view_mode;
     int sort_mode;
     int sort_asc;
@@ -138,47 +139,47 @@ typedef struct {
     int show_sidebar;
     int show_preview;
     int show_devmode;
-    
+
     char history[FM_MAX_HIST][FM_MAX_PATH];
     int hist_count;
     int hist_pos;
-    
+
     char clip_path[FM_MAX_PATH];
     char clip_names[FM_MAX_CLIP][VFS_MAX_NAME];
     int clip_count;
     int clip_op;
-    
+
     int multi_sel_count;
-    
+
     int dialog;
     char dialog_buf[128];
     int dialog_cursor;
     int dialog_target;
-    
+
     int ctx_active;
     int ctx_x, ctx_y;
     int ctx_hover;
     int ctx_target;
-    
+
     int search_active;
     char search_buf[FM_SEARCH_MAX];
-    
+
     char preview_buf[FM_PREVIEW_LINES * 80];
     int preview_lines;
     uint8_t hex_buf[FM_HEX_BYTES];
     int hex_len;
     int preview_hex;
-    
+
     uint32_t *thumb_pixels;
     int thumb_w, thumb_h;
     int thumb_valid;
-    
+
     fm_fav_t favs[FM_MAX_FAVS];
     int fav_count;
     int fav_hover;
-    
+
     int hover_btn;
-    
+
     int dev_readdir_calls;
     int dev_finddir_calls;
     int dev_read_calls;
@@ -297,6 +298,34 @@ static int fm_get_file_type(const char *name)
         str_ends_with(name, ".CONF"))
         return FTYPE_CONFIG;
     return FTYPE_UNKNOWN;
+}
+
+static void fm_launch_file(fm_state_t *fm, int idx)
+{
+    if (idx < 0 || idx >= fm->entry_count) return;
+    fm_entry_t *e = &fm->entries[idx];
+    if (e->is_dir) return;
+
+    char full[FM_MAX_PATH + VFS_MAX_NAME];
+    strcpy(full, fm->path);
+    int plen = strlen(full);
+    if (plen > 1 && full[plen-1] != '/') strcat(full, "/");
+    strcat(full, e->name);
+
+    vfs_node_t *node = vfs_lookup(full);
+    if (!node) return;
+
+    uint8_t magic[4];
+    if (vfs_read(node, 0, 4, magic) != 4) return;
+    if (magic[0] != 0x7F || magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F')
+        return;
+
+    user_process_t *proc = elf_load_from_file(full);
+    if (!proc) return;
+
+    gui_needs_redraw = 1;
+    gui_invalidate(fm->win_id);
+    elf_execute(proc);
 }
 
 static uint32_t fm_type_color(int ft)
@@ -514,7 +543,7 @@ static void fm_update_preview(fm_state_t *fm)
     }
     if (e->ftype == FTYPE_IMAGE && rd >= 30 &&
         fm->hex_buf[0] == 'B' && fm->hex_buf[1] == 'M') {
-        
+
         fm->preview_hex = 0;
         fm->thumb_valid = 0;
         uint32_t bmp_fsize = fm->hex_buf[2] | (fm->hex_buf[3]<<8) |
@@ -539,12 +568,12 @@ static void fm_update_preview(fm_state_t *fm)
         strcpy(&fm->preview_buf[line*80], tmp); line++;
         fm->preview_lines = line;
 
-        
+
         int abs_h = bmp_h < 0 ? -bmp_h : bmp_h;
-        int flip = (bmp_h > 0); 
+        int flip = (bmp_h > 0);
         if (bmp_w > 0 && abs_h > 0 && (bpp == 24 || bpp == 32) &&
             bmp_w < 8192 && abs_h < 8192) {
-            
+
             int tw = FM_THUMB_MAX_W, th = FM_THUMB_MAX_H;
             if (bmp_w * th > abs_h * tw)
                 th = (abs_h * tw) / bmp_w;
@@ -553,7 +582,7 @@ static void fm_update_preview(fm_state_t *fm)
             if (tw < 1) tw = 1;
             if (th < 1) th = 1;
 
-            
+
             if (fm->thumb_pixels) kfree(fm->thumb_pixels);
             fm->thumb_pixels = (uint32_t *)kmalloc(tw * th * 4);
             if (fm->thumb_pixels) {
@@ -562,7 +591,7 @@ static void fm_update_preview(fm_state_t *fm)
                 int bytes_per_px = bpp / 8;
                 int row_bytes = bmp_w * bytes_per_px;
                 int row_padded = (row_bytes + 3) & ~3;
-                
+
                 uint8_t *rowbuf = (uint8_t *)kmalloc(row_padded);
                 if (rowbuf) {
                     for (int ty = 0; ty < th; ty++) {
@@ -571,7 +600,7 @@ static void fm_update_preview(fm_state_t *fm)
                         uint32_t row_off = data_off + (uint32_t)file_row * row_padded;
                         int rr = vfs_read(node, row_off, row_padded, rowbuf);
                         if (rr < bytes_per_px) {
-                            
+
                             for (int tx = 0; tx < tw; tx++)
                                 fm->thumb_pixels[ty * tw + tx] = 0;
                             continue;
@@ -857,7 +886,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
     int list_w = cw - sidebar_w - preview_w;
     int list_x = cx + sidebar_w;
 
-    
+
     fb_fill_rect(cx, y, cw, FM_TOOLBAR_H, FM_HEADER_BG);
     {
         int bx = cx + 4, by = y + 4;
@@ -877,7 +906,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         bx = fm_draw_btn(bx, by, 22, "?", fm->hover_btn==10, fm->show_preview);
         bx = fm_draw_btn(bx, by, 22, "S", fm->hover_btn==11, fm->search_active);
         (void)bx;
-        
+
         int rx = cx + cw - 4;
         rx -= 28; fm_draw_btn(rx, by, 26, fm->show_devmode?"Dv":"dv", fm->hover_btn==14, fm->show_devmode);
         rx -= 30; fm_draw_btn(rx, by, 28, fm->show_hidden?".*":"  ", fm->hover_btn==13, fm->show_hidden);
@@ -885,7 +914,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
     }
     y += FM_TOOLBAR_H;
 
-    
+
     fb_fill_rect(cx, y, cw, FM_PATH_H, FM_HEADER_BG);
     fb_draw_hline(cx, y, cw, FM_DIVIDER);
     if (fm->dialog == DIALOG_GOTO_PATH) {
@@ -894,7 +923,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         fb_draw_string(list_x + 8, y+5, fm->dialog_buf, FM_PATH_FG, FM_PATH_EDIT_BG);
         fb_fill_rect(list_x + 8 + fm->dialog_cursor*8, y+4, 1, 14, FM_ACCENT);
     } else {
-        
+
         int bx = list_x + 8;
         char seg[FM_MAX_PATH];
         strcpy(seg, fm->path);
@@ -923,7 +952,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
     }
     y += FM_PATH_H;
 
-    
+
     if (fm->show_sidebar) {
         int sh = ch - (y - cy) - FM_STATUS_H;
         fb_fill_rect(cx, y, sidebar_w, sh, FM_SIDEBAR_BG);
@@ -942,7 +971,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+
     fb_fill_rect(list_x, y, list_w, FM_COLHDR_H, FB_RGB(35,35,35));
     {
         const char *si = fm->sort_asc ? "^" : "v";
@@ -977,7 +1006,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
     y += FM_COLHDR_H;
     fb_draw_hline(list_x, y, list_w, FM_DIVIDER);
 
-    
+
     if (fm->view_mode == VIEW_LIST || fm->view_mode == VIEW_DETAIL) {
         int list_h = ch - (y - cy) - FM_STATUS_H;
         int vis = list_h / FM_ROW_H;
@@ -1040,7 +1069,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         if (bot < cy + ch - FM_STATUS_H)
             fb_fill_rect(list_x, bot, list_w, cy+ch-FM_STATUS_H-bot, FM_BG);
 
-        
+
         if (fm->entry_count > vis) {
             int sbx = list_x + list_w - 6;
             fb_fill_rect(sbx, y, 6, list_h, FB_RGB(30,30,30));
@@ -1052,7 +1081,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
             fb_fill_rect(sbx, ty2, 6, th, FB_RGB(80,80,80));
         }
     }
-    
+
     else if (fm->view_mode == VIEW_ICON) {
         int list_h = ch - (y - cy) - FM_STATUS_H;
         fb_fill_rect(list_x, y, list_w, list_h, FM_BG);
@@ -1082,7 +1111,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+
     if (fm->show_preview) {
         int px = cx + cw - preview_w;
         int py = cy + FM_TOOLBAR_H + FM_PATH_H;
@@ -1100,7 +1129,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
                 fb_draw_string(px+8, iy, sb, FM_SIZE_FG, FM_PREVIEW_BG); iy += 14;
             }
             fb_draw_hline(px+4, iy, preview_w-8, FM_DIVIDER); iy += 6;
-            
+
             {
                 char tmp[32];
                 fb_draw_string(px+8, iy, "inode:", FM_SIZE_FG, FM_PREVIEW_BG);
@@ -1116,7 +1145,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
                 itoa_simple((int)e->mtime, tmp); strcat(tmp, "s");
                 fb_draw_string(px+56, iy, tmp, FM_LABEL_FG, FM_PREVIEW_BG); iy += 16;
             }
-            
+
             if (!e->is_dir && fm->preview_lines > 0 && !fm->preview_hex) {
                 fb_draw_hline(px+4, iy, preview_w-8, FM_DIVIDER); iy += 4;
                 fb_draw_string(px+8, iy, "Preview:", FM_ACCENT, FM_PREVIEW_BG); iy += 14;
@@ -1125,14 +1154,14 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
                     iy += 11;
                 }
             }
-            
+
             if (fm->thumb_valid && fm->thumb_pixels && fm->thumb_w > 0 && fm->thumb_h > 0) {
                 fb_draw_hline(px+4, iy, preview_w-8, FM_DIVIDER); iy += 6;
-                
+
                 int tx = px + (preview_w - fm->thumb_w) / 2;
-                
+
                 fb_draw_rect(tx-1, iy-1, fm->thumb_w+2, fm->thumb_h+2, FM_DIVIDER);
-                
+
                 framebuffer_t *fb = fb_get_info();
                 if (fb && fb->back_buffer) {
                     uint32_t stride = fb->pitch >> 2;
@@ -1152,7 +1181,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
                 }
                 iy += fm->thumb_h + 6;
             }
-            
+
             if (!e->is_dir && fm->preview_hex && fm->hex_len > 0) {
                 fb_draw_hline(px+4, iy, preview_w-8, FM_DIVIDER); iy += 4;
                 fb_draw_string(px+8, iy, "Hex:", FM_ACCENT, FM_PREVIEW_BG); iy += 14;
@@ -1180,7 +1209,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+
     {
         int sy = cy + ch - FM_STATUS_H;
         fb_fill_rect(cx, sy, cw, FM_STATUS_H, FM_STATUS_BG);
@@ -1212,7 +1241,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+
     if (fm->ctx_active) {
         static const char *cl[CTX_COUNT] = {
             "Open", "Rename  F2", "Copy   C-c", "Cut    C-x",
@@ -1237,7 +1266,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         }
     }
 
-    
+
     if (fm->dialog != DIALOG_NONE && fm->dialog != DIALOG_GOTO_PATH) {
         int dw = 280, dh = 80;
         int dx = cx + (cw-dw)/2, dy = cy + (ch-dh)/2;
@@ -1274,7 +1303,7 @@ static void fm_key(int win_id, key_event_t *ev)
     fm_state_t *fm = (fm_state_t *)w->userdata;
     int ch_val = gui_win_content_h(win_id);
 
-    
+
     if (fm->dialog != DIALOG_NONE) {
         if (ev->ascii == 0x1B) { fm->dialog = DIALOG_NONE; gui_invalidate(win_id); return; }
         if (fm->dialog == DIALOG_CONFIRM_DEL) {
@@ -1314,7 +1343,7 @@ static void fm_key(int win_id, key_event_t *ev)
         return;
     }
 
-    
+
     if (fm->search_active && !ev->extended) {
         if (ev->ascii == 0x1B) {
             fm->search_active = 0; fm->search_buf[0] = '\0';
@@ -1326,7 +1355,7 @@ static void fm_key(int win_id, key_event_t *ev)
             gui_invalidate(win_id); return;
         }
         if (ev->ascii == '\n') {
-            
+
             for (int i = 0; i < fm->entry_count; i++) {
                 if (str_contains_ci(fm->entries[i].name, fm->search_buf)) {
                     fm->cursor = i; fm_ensure_visible(fm, ch_val); break;
@@ -1343,13 +1372,13 @@ static void fm_key(int win_id, key_event_t *ev)
         return;
     }
 
-    
+
     if (fm->ctx_active) { fm->ctx_active = 0; gui_invalidate(win_id); return; }
 
-    
+
     if (ev->extended) {
         switch (ev->scancode) {
-        case 0x48: 
+        case 0x48:
             if (fm->cursor > 0) fm->cursor--;
             else if (fm->entry_count > 0) fm->cursor = 0;
             if (!(ev->modifiers & KEY_MOD_SHIFT)) fm_clear_sel(fm);
@@ -1357,7 +1386,7 @@ static void fm_key(int win_id, key_event_t *ev)
             fm_ensure_visible(fm, ch_val);
             if (fm->show_preview) fm_update_preview(fm);
             gui_invalidate(win_id); return;
-        case 0x50: 
+        case 0x50:
             if (fm->cursor < fm->entry_count-1) fm->cursor++;
             else if (fm->entry_count > 0) fm->cursor = fm->entry_count-1;
             if (!(ev->modifiers & KEY_MOD_SHIFT)) fm_clear_sel(fm);
@@ -1365,32 +1394,32 @@ static void fm_key(int win_id, key_event_t *ev)
             fm_ensure_visible(fm, ch_val);
             if (fm->show_preview) fm_update_preview(fm);
             gui_invalidate(win_id); return;
-        case 0x49: 
+        case 0x49:
             fm->scroll_offset -= 10;
             if (fm->scroll_offset < 0) fm->scroll_offset = 0;
             gui_invalidate(win_id); return;
-        case 0x51: 
+        case 0x51:
             fm->scroll_offset += 10;
             gui_invalidate(win_id); return;
-        case 0x47: 
+        case 0x47:
             fm->cursor = 0; fm->scroll_offset = 0;
             fm_clear_sel(fm);
             if (fm->show_preview) fm_update_preview(fm);
             gui_invalidate(win_id); return;
-        case 0x4F: 
+        case 0x4F:
             fm->cursor = fm->entry_count - 1;
             fm_ensure_visible(fm, ch_val);
             fm_clear_sel(fm);
             if (fm->show_preview) fm_update_preview(fm);
             gui_invalidate(win_id); return;
-        case 0x53: 
+        case 0x53:
             if (fm->cursor >= 0) {
                 fm->dialog = DIALOG_CONFIRM_DEL;
                 fm->dialog_target = fm->cursor;
                 gui_invalidate(win_id);
             }
             return;
-        case 0x3C: 
+        case 0x3C:
             if (fm->cursor >= 0 && fm->cursor < fm->entry_count) {
                 fm->dialog = DIALOG_RENAME;
                 fm->dialog_target = fm->cursor;
@@ -1403,7 +1432,7 @@ static void fm_key(int win_id, key_event_t *ev)
         return;
     }
 
-    
+
     if (ev->ascii == '\n' && fm->cursor >= 0 && fm->cursor < fm->entry_count) {
         if (fm->entries[fm->cursor].is_dir) {
             fm_navigate_child(fm, fm->entries[fm->cursor].name);
@@ -1412,35 +1441,35 @@ static void fm_key(int win_id, key_event_t *ev)
         return;
     }
 
-    
+
     if (ev->ascii == '\b') { fm_navigate_up(fm); gui_invalidate(win_id); return; }
 
-    
+
     if (ev->modifiers & KEY_MOD_CTRL) {
         switch (ev->ascii) {
         case 'c': case 'C': fm_do_copy_to_clip(fm, CLIP_COPY); gui_invalidate(win_id); return;
         case 'x': case 'X': fm_do_copy_to_clip(fm, CLIP_CUT); gui_invalidate(win_id); return;
         case 'v': case 'V': fm_do_paste(fm); gui_invalidate(win_id); return;
-        case 'a': case 'A': 
+        case 'a': case 'A':
             for (int i = 0; i < fm->entry_count; i++) fm->entries[i].selected = 1;
             fm->multi_sel_count = fm->entry_count;
             gui_invalidate(win_id); return;
-        case 'l': case 'L': 
+        case 'l': case 'L':
             fm->dialog = DIALOG_GOTO_PATH;
             strcpy(fm->dialog_buf, fm->path);
             fm->dialog_cursor = strlen(fm->dialog_buf);
             gui_invalidate(win_id); return;
-        case 'f': case 'F': 
+        case 'f': case 'F':
             fm->search_active = 1; fm->search_buf[0] = '\0';
             gui_invalidate(win_id); return;
-        case 'h': case 'H': 
+        case 'h': case 'H':
             fm->show_hidden = !fm->show_hidden; fm_refresh(fm);
             gui_invalidate(win_id); return;
-        case 'n': case 'N': 
+        case 'n': case 'N':
             fm->dialog = DIALOG_CREATE_FILE;
             fm->dialog_buf[0] = '\0'; fm->dialog_cursor = 0;
             gui_invalidate(win_id); return;
-        case 'd': case 'D': 
+        case 'd': case 'D':
             if (fm->cursor >= 0) {
                 fm->dialog = DIALOG_CONFIRM_DEL;
                 fm->dialog_target = fm->cursor;
@@ -1450,7 +1479,7 @@ static void fm_key(int win_id, key_event_t *ev)
         }
     }
 
-    
+
     if (ev->ascii == ' ' && fm->cursor >= 0) {
         fm_toggle_sel(fm, fm->cursor);
         gui_invalidate(win_id);
@@ -1469,14 +1498,14 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
     int preview_w = fm->show_preview ? FM_PREVIEW_W : 0;
     (void)cw; (void)preview_w;
 
-    
+
     if (type == MOUSE_EVENT_SCROLL) {
         if (btn > 0) { fm->scroll_offset -= 3; if (fm->scroll_offset < 0) fm->scroll_offset = 0; }
         else if (btn < 0) fm->scroll_offset += 3;
         gui_invalidate(win_id); return;
     }
 
-    
+
     if (fm->ctx_active) {
         if (type == MOUSE_EVENT_PRESS && btn == MOUSE_BUTTON_LEFT) {
             int mh = CTX_COUNT * 20 + 4;
@@ -1540,12 +1569,12 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
         return;
     }
 
-    
+
     if (type == MOUSE_EVENT_PRESS && btn == MOUSE_BUTTON_RIGHT) {
         fm->ctx_active = 1;
         fm->ctx_x = mx; fm->ctx_y = my;
         fm->ctx_hover = -1;
-        
+
         int list_y = FM_TOOLBAR_H + FM_PATH_H + FM_COLHDR_H;
         if (my >= list_y && mx >= sidebar_w) {
             int row = (my - list_y) / FM_ROW_H;
@@ -1562,7 +1591,7 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
         gui_invalidate(win_id); return;
     }
 
-    
+
     fm->hover_btn = 0;
     if (my >= 4 && my < 26) {
         int bx = 4;
@@ -1577,14 +1606,14 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
         if (mx >= bx && mx < bx+30) { fm->hover_btn = 9; } bx += 32;
         if (mx >= bx && mx < bx+22) { fm->hover_btn = 10; } bx += 24;
         if (mx >= bx && mx < bx+22) { fm->hover_btn = 11; }
-        
+
         int rx = cw - 4;
         if (mx >= rx-28 && mx < rx) fm->hover_btn = 14;
         rx -= 30; if (mx >= rx-28 && mx < rx) fm->hover_btn = 13;
         rx -= 30; if (mx >= rx-28 && mx < rx) fm->hover_btn = 12;
     }
 
-    
+
     fm->fav_hover = -1;
     if (fm->show_sidebar && mx < sidebar_w) {
         int fy = FM_TOOLBAR_H + FM_PATH_H + 22;
@@ -1601,7 +1630,7 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
     }
 
     if (type == MOUSE_EVENT_PRESS && btn == MOUSE_BUTTON_LEFT) {
-        
+
         if (my >= 4 && my < 26) {
             switch (fm->hover_btn) {
             case 1: fm_history_back(fm); break;
@@ -1610,25 +1639,25 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
             case 4: fm_navigate_to(fm, "/"); break;
             case 5: fm->dialog = DIALOG_CREATE_FILE; fm->dialog_buf[0]='\0'; fm->dialog_cursor=0; break;
             case 6: fm->dialog = DIALOG_CREATE_DIR; fm->dialog_buf[0]='\0'; fm->dialog_cursor=0; break;
-            case 7: 
+            case 7:
                 if (fm->cursor >= 0 && fm->cursor < fm->entry_count) {
                     fm->dialog = DIALOG_RENAME; fm->dialog_target = fm->cursor;
                     strcpy(fm->dialog_buf, fm->entries[fm->cursor].name);
                     fm->dialog_cursor = strlen(fm->dialog_buf);
                 }
                 break;
-            case 8: 
+            case 8:
                 if (fm->cursor >= 0) {
                     fm->dialog = DIALOG_CONFIRM_DEL; fm->dialog_target = fm->cursor;
                 }
                 break;
-            case 9: 
+            case 9:
                 fm->view_mode = (fm->view_mode + 1) % 3; break;
-            case 10: 
+            case 10:
                 fm->show_preview = !fm->show_preview;
                 if (fm->show_preview) fm_update_preview(fm);
                 break;
-            case 11: 
+            case 11:
                 fm->search_active = !fm->search_active;
                 if (fm->search_active) fm->search_buf[0] = '\0';
                 break;
@@ -1639,7 +1668,7 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
             gui_invalidate(win_id); return;
         }
 
-        
+
         int col_y = FM_TOOLBAR_H + FM_PATH_H;
         if (my >= col_y && my < col_y + FM_COLHDR_H && mx >= sidebar_w) {
             int rel = mx - sidebar_w;
@@ -1654,16 +1683,20 @@ static void fm_mouse(int win_id, int type, int mx, int my, int btn)
             gui_invalidate(win_id); return;
         }
 
-        
+
         int list_y = FM_TOOLBAR_H + FM_PATH_H + FM_COLHDR_H;
         if (my >= list_y && mx >= sidebar_w) {
             int row = (my - list_y) / FM_ROW_H;
             int idx = fm->scroll_offset + row;
             if (idx >= 0 && idx < fm->entry_count) {
                 if (idx == fm->cursor) {
-                    
+
                     if (fm->entries[idx].is_dir) {
                         fm_navigate_child(fm, fm->entries[idx].name);
+                        gui_invalidate(win_id); return;
+                    } else {
+
+                        fm_launch_file(fm, idx);
                         gui_invalidate(win_id); return;
                     }
                 }

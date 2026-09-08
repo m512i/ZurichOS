@@ -37,6 +37,12 @@
 #define SYS_MUNMAP  25
 #define SYS_MPROTECT 26
 #define SYS_BRK     27
+#define SYS_GETDENTS 28
+#define SYS_CHDIR   29
+#define SYS_GETCWD  30
+#define SYS_MKDIR   31
+#define SYS_RMDIR   32
+#define SYS_UNLINK  33
 #define SYS_SOCKET  50
 #define SYS_BIND    51
 #define SYS_LISTEN  52
@@ -73,7 +79,17 @@
 #define SYS_GUI_WM_EVENT   117
 #define SYS_GUI_WM_FINI    118
 #define SYS_GUI_WM_CURSOR  119
-#define MAX_SYSCALL 120
+#define SYS_GUI_BLIT       120
+#define SYS_GET_TICKS      121
+#define SYS_SLEEP          122
+#define SYS_GUI_WM_PUMP        127
+#define SYS_GUI_WIN_CREATE    128
+#define SYS_GUI_WIN_BLIT      129
+#define SYS_GUI_WIN_EVENT     130
+#define SYS_GUI_WIN_CLOSE     131
+#define SYS_GUI_WIN_SET_TITLE 132
+#define SYS_GUI_WIN_FOCUS     133
+#define MAX_SYSCALL 134
 
 fd_entry_t *get_fd_table(void)
 {
@@ -184,6 +200,12 @@ static syscall_handler_t syscall_table[MAX_SYSCALL] = {
     [SYS_MUNMAP] = sys_munmap_handler,
     [SYS_MPROTECT] = sys_mprotect_handler,
     [SYS_BRK]    = sys_brk_handler,
+    [SYS_GETDENTS] = sys_getdents,
+    [SYS_CHDIR]  = sys_chdir,
+    [SYS_GETCWD] = sys_getcwd,
+    [SYS_MKDIR]  = sys_mkdir,
+    [SYS_RMDIR]  = sys_rmdir,
+    [SYS_UNLINK] = sys_unlink,
     [SYS_SOCKET] = sys_socket,
     [SYS_BIND]   = sys_bind,
     [SYS_LISTEN] = sys_listen,
@@ -218,6 +240,16 @@ static syscall_handler_t syscall_table[MAX_SYSCALL] = {
     [SYS_GUI_WM_EVENT]   = sys_gui_wm_event,
     [SYS_GUI_WM_FINI]    = sys_gui_wm_fini,
     [SYS_GUI_WM_CURSOR]  = sys_gui_wm_redraw_cursor,
+    [SYS_GUI_BLIT]     = sys_gui_blit,
+    [SYS_GET_TICKS]    = sys_get_ticks,
+    [SYS_SLEEP]        = sys_sleep,
+    [SYS_GUI_WM_PUMP]       = sys_gui_wm_pump,
+    [SYS_GUI_WIN_CREATE]    = sys_gui_win_create,
+    [SYS_GUI_WIN_BLIT]      = sys_gui_win_blit,
+    [SYS_GUI_WIN_EVENT]     = sys_gui_win_event,
+    [SYS_GUI_WIN_CLOSE]     = sys_gui_win_close,
+    [SYS_GUI_WIN_SET_TITLE] = sys_gui_win_set_title,
+    [SYS_GUI_WIN_FOCUS]     = sys_gui_win_focus,
 };
 
 static void syscall_handler(registers_t *regs)

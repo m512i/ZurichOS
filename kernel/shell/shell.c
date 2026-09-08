@@ -22,6 +22,18 @@
 static char input_buffer[SHELL_BUFFER_SIZE];
 static uint32_t input_pos = 0;
 
+volatile int shell_interrupted = 0;
+static volatile int command_running = 0;
+
+int shell_check_interrupted(void)
+{
+    if (shell_interrupted) {
+        shell_interrupted = 0;
+        return 1;
+    }
+    return 0;
+}
+
 static char selection_buffer[SHELL_BUFFER_SIZE];
 static int selection_active = 0;
 static int32_t sel_start_col = 0;
@@ -99,6 +111,63 @@ static int parse_command(char *input, char **argv, int max_args)
 extern vfs_node_t *shell_get_cwd(void);
 extern char *shell_get_cwd_path(void);
 
+/* Commands that MUST be kernel builtins (modify shell state or need Ring 0) */
+static const char *shell_only_builtins[] = {
+    "cd", "export", "unset", "set", "source", "exit", "halt", "reboot",
+    "alias", "history", "jobs", "fg", "startx", "color", "clear",
+    NULL
+};
+
+static int is_shell_builtin(const char *name)
+{
+    for (int i = 0; shell_only_builtins[i]; i++) {
+        if (strcmp(name, shell_only_builtins[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+static user_process_t *try_elf_from_path(const char *name)
+{
+    static const char *search_paths[] = {
+        "/disks/hda/bin/",
+        "/disks/hda/usr/bin/",
+        "/bin/",
+        "/usr/bin/",
+        NULL
+    };
+
+    char elf_path[256];
+    user_process_t *proc = NULL;
+
+    for (int pi = 0; search_paths[pi] != NULL && !proc; pi++) {
+        int len = 0;
+        const char *sp = search_paths[pi];
+        while (*sp && len < 250) elf_path[len++] = *sp++;
+        int j = 0;
+        while (name[j] && len < 255) elf_path[len++] = name[j++];
+        elf_path[len] = '\0';
+
+        proc = elf_load_from_file(elf_path);
+
+        if (!proc) {
+            /* Try uppercase (FAT32 filenames) */
+            len = 0;
+            sp = search_paths[pi];
+            while (*sp && len < 250) elf_path[len++] = *sp++;
+            j = 0;
+            while (name[j] && len < 255) {
+                char c = name[j++];
+                if (c >= 'a' && c <= 'z') c -= 32;
+                elf_path[len++] = c;
+            }
+            elf_path[len] = '\0';
+            proc = elf_load_from_file(elf_path);
+        }
+    }
+
+    return proc;
+}
+
 static void run_simple_command(char *input)
 {
     char *argv[SHELL_MAX_ARGS];
@@ -106,6 +175,7 @@ static void run_simple_command(char *input)
     
     if (argc == 0) return;
     
+    /* Handle VAR=value assignments */
     if (argc == 1 && argv[0]) {
         char *eq = NULL;
         for (char *p = argv[0]; *p; p++) {
@@ -118,59 +188,39 @@ static void run_simple_command(char *input)
         }
     }
     
-    for (int i = 0; shell_commands[i].name != NULL; i++) {
-        if (strcmp(argv[0], shell_commands[i].name) == 0) {
-            shell_commands[i].handler(argc, argv);
-            return;
+    /* Step 1: Shell-intrinsic builtins (cd, export, exit, etc.) — always run in-kernel */
+    if (is_shell_builtin(argv[0])) {
+        for (int i = 0; shell_commands[i].name != NULL; i++) {
+            if (strcmp(argv[0], shell_commands[i].name) == 0) {
+                shell_commands[i].handler(argc, argv);
+                return;
+            }
         }
     }
     
+    /* Step 2: Try external ELF program from PATH (text-mode shell only) */
+    {
+        extern int gui_running;
+        if (!gui_running) {
+            user_process_t *proc = try_elf_from_path(argv[0]);
+            if (proc) {
+                elf_execute(proc);
+                return;
+            }
+        }
+    }
+    
+    /* Step 3: Try as a script file */
     vfs_node_t *node = vfs_lookup(argv[0]);
     if (node && !vfs_is_directory(node)) {
         shell_run_script(argv[0]);
         return;
     }
     
-    /* PATH-based ELF lookup: search /bin, /usr/bin, /disks/hda/bin, /disks/hda/usr/bin */
-    {
-        static const char *search_paths[] = {
-            "/disks/hda/bin/",
-            "/disks/hda/usr/bin/",
-            "/bin/",
-            "/usr/bin/",
-            NULL
-        };
-
-        char elf_path[256];
-        user_process_t *proc = NULL;
-
-        for (int pi = 0; search_paths[pi] != NULL && !proc; pi++) {
-            int len = 0;
-            const char *sp = search_paths[pi];
-            while (*sp && len < 250) elf_path[len++] = *sp++;
-            int j = 0;
-            while (argv[0][j] && len < 255) elf_path[len++] = argv[0][j++];
-            elf_path[len] = '\0';
-
-            proc = elf_load_from_file(elf_path);
-
-            if (!proc) {
-                len = 0;
-                sp = search_paths[pi];
-                while (*sp && len < 250) elf_path[len++] = *sp++;
-                j = 0;
-                while (argv[0][j] && len < 255) {
-                    char c = argv[0][j++];
-                    if (c >= 'a' && c <= 'z') c -= 32;
-                    elf_path[len++] = c;
-                }
-                elf_path[len] = '\0';
-                proc = elf_load_from_file(elf_path);
-            }
-        }
-
-        if (proc) {
-            elf_execute(proc);
+    /* Step 4: Fall back to kernel builtins (for commands without usermode equivalents yet) */
+    for (int i = 0; shell_commands[i].name != NULL; i++) {
+        if (strcmp(argv[0], shell_commands[i].name) == 0) {
+            shell_commands[i].handler(argc, argv);
             return;
         }
     }
@@ -423,7 +473,11 @@ static void execute_command(char *input)
         }
     } else {
         jobs_check();
+        shell_interrupted = 0;
+        command_running = 1;
         execute_pipeline(expanded);
+        command_running = 0;
+        shell_interrupted = 0;
     }
     
     vfs_node_t *cwd = shell_get_cwd();
@@ -698,6 +752,10 @@ void shell_input(char c)
     } else if (c == '\t') {
         do_tab_completion();
     } else if (c == 3) {
+        if (command_running) {
+            shell_interrupted = 1;
+            return;
+        }
         vga_puts("^C\n");
         input_pos = 0;
         input_buffer[0] = '\0';

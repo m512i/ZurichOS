@@ -22,8 +22,27 @@ static uint32_t tx_descs_phys;
 static uint8_t *rx_buffers[E1000_NUM_RX_DESC];
 static uint32_t rx_buffers_phys[E1000_NUM_RX_DESC];
 
+static uint8_t *tx_buffers[E1000_NUM_TX_DESC];
+static uint32_t tx_buffers_phys[E1000_NUM_TX_DESC];
+
 static uint16_t rx_cur = 0;
 static uint16_t tx_cur = 0;
+
+/* Dedicated virtual address range for E1000 DMA buffers.
+ * Must not overlap with heap (0xD0000000-0xD1000000). */
+#define E1000_DMA_VBASE 0xCE000000
+static uint32_t e1000_dma_next = E1000_DMA_VBASE;
+
+static void *e1000_dma_alloc(uint32_t *out_phys)
+{
+    uint32_t phys = pmm_alloc_frame();
+    if (!phys) return NULL;
+    uint32_t virt = e1000_dma_next;
+    e1000_dma_next += 0x1000;
+    vmm_map_page(virt, phys, PAGE_PRESENT | PAGE_WRITE);
+    *out_phys = phys;
+    return (void *)virt;
+}
 
 static inline uint32_t e1000_read(uint32_t reg)
 {
@@ -74,16 +93,14 @@ static void e1000_read_mac(void)
 static void e1000_init_rx(void)
 {
     uint32_t rx_ring_size = sizeof(e1000_rx_desc_t) * E1000_NUM_RX_DESC;
-    rx_descs_phys = pmm_alloc_frame();
-    rx_descs = (e1000_rx_desc_t *)(rx_descs_phys + 0xC0000000);  
-    vmm_map_page((uint32_t)rx_descs & ~0xFFF, rx_descs_phys, PAGE_PRESENT | PAGE_WRITE);
+    rx_descs = (e1000_rx_desc_t *)e1000_dma_alloc(&rx_descs_phys);
+    if (!rx_descs) { serial_puts("[E1000] RX desc alloc failed\n"); return; }
     
     memset(rx_descs, 0, rx_ring_size);
     
     for (int i = 0; i < E1000_NUM_RX_DESC; i++) {
-        rx_buffers_phys[i] = pmm_alloc_frame();
-        rx_buffers[i] = (uint8_t *)(rx_buffers_phys[i] + 0xC0000000);
-        vmm_map_page((uint32_t)rx_buffers[i] & ~0xFFF, rx_buffers_phys[i], PAGE_PRESENT | PAGE_WRITE);
+        rx_buffers[i] = (uint8_t *)e1000_dma_alloc(&rx_buffers_phys[i]);
+        if (!rx_buffers[i]) { serial_puts("[E1000] RX buf alloc failed\n"); return; }
         
         rx_descs[i].addr = rx_buffers_phys[i];
         rx_descs[i].status = 0;
@@ -104,13 +121,15 @@ static void e1000_init_rx(void)
 static void e1000_init_tx(void)
 {
     uint32_t tx_ring_size = sizeof(e1000_tx_desc_t) * E1000_NUM_TX_DESC;
-    tx_descs_phys = pmm_alloc_frame();
-    tx_descs = (e1000_tx_desc_t *)(tx_descs_phys + 0xC0000000);
-    vmm_map_page((uint32_t)tx_descs & ~0xFFF, tx_descs_phys, PAGE_PRESENT | PAGE_WRITE);
+    tx_descs = (e1000_tx_desc_t *)e1000_dma_alloc(&tx_descs_phys);
+    if (!tx_descs) { serial_puts("[E1000] TX desc alloc failed\n"); return; }
     
     memset(tx_descs, 0, tx_ring_size);
     
     for (int i = 0; i < E1000_NUM_TX_DESC; i++) {
+        tx_buffers[i] = (uint8_t *)e1000_dma_alloc(&tx_buffers_phys[i]);
+        if (!tx_buffers[i]) { serial_puts("[E1000] TX buf alloc failed\n"); return; }
+        tx_descs[i].addr = tx_buffers_phys[i];
         tx_descs[i].status = E1000_TXD_STAT_DD;  
     }
     
@@ -187,15 +206,13 @@ int e1000_send(const void *data, uint16_t length)
     if (!e1000_initialized) return -1;
     if (length > E1000_RX_BUFFER_SIZE) return -2;
     
-    while (!(tx_descs[tx_cur].status & E1000_TXD_STAT_DD));
+    for (volatile int w = 0; w < 1000000; w++) {
+        if (tx_descs[tx_cur].status & E1000_TXD_STAT_DD) break;
+    }
     
-    uint32_t buf_phys = pmm_alloc_frame();
-    uint8_t *buf = (uint8_t *)(buf_phys + 0xC0000000);
-    vmm_map_page((uint32_t)buf & ~0xFFF, buf_phys, PAGE_PRESENT | PAGE_WRITE);
+    memcpy(tx_buffers[tx_cur], data, length);
     
-    memcpy(buf, data, length);
-    
-    tx_descs[tx_cur].addr = buf_phys;
+    tx_descs[tx_cur].addr = tx_buffers_phys[tx_cur];
     tx_descs[tx_cur].length = length;
     tx_descs[tx_cur].cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_IFCS | E1000_TXD_CMD_RS;
     tx_descs[tx_cur].status = 0;
@@ -205,10 +222,9 @@ int e1000_send(const void *data, uint16_t length)
     
     e1000_write(E1000_TDT, tx_cur);
     
-    while (!(tx_descs[old_cur].status & E1000_TXD_STAT_DD));
-    
-    vmm_unmap_page((uint32_t)buf & ~0xFFF);
-    pmm_free_frame(buf_phys);
+    for (volatile int w = 0; w < 1000000; w++) {
+        if (tx_descs[old_cur].status & E1000_TXD_STAT_DD) break;
+    }
     
     return length;
 }

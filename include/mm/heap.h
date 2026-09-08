@@ -13,5 +13,6 @@ int heap_check_overflow(void *ptr);
 void heap_get_stats(uint32_t *allocs, uint32_t *frees, uint32_t *current, 
                     uint32_t *bytes, uint32_t *peak_allocs, uint32_t *peak_b);
 int heap_check_leaks(void);
+int heap_validate(void);
 
 #endif

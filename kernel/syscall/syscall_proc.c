@@ -5,6 +5,7 @@
 #include <kernel/kernel.h>
 #include <kernel/process.h>
 #include <kernel/elf.h>
+#include <kernel/scheduler.h>
 #include <kernel/signal.h>
 #include <kernel/ipc.h>
 #include <mm/mmap.h>
@@ -12,6 +13,7 @@
 #include <drivers/vga.h>
 #include <drivers/serial.h>
 #include <mm/heap.h>
+#include <mm/usrheap.h>
 
 extern void shell_run(void);
 
@@ -48,11 +50,17 @@ int32_t sys_exit(uint32_t status, uint32_t arg1, uint32_t arg2, uint32_t arg3, u
     }
     serial_puts(buf);
     serial_puts("\n");
+    int wm_active = syscall_gui_is_wm_active();
 
-    extern void vga_puts(const char *str);
-    vga_puts("\n[Program exited with status ");
-    vga_puts(buf);
-    vga_puts("] press enter...\n");
+    if (!wm_active) {
+        extern void syscall_gui_reset_console(void);
+        syscall_gui_reset_console();
+
+        extern void vga_puts(const char *str);
+        vga_puts("\n[Program exited with status ");
+        vga_puts(buf);
+        vga_puts("] press enter...\n");
+    }
 
     fd_entry_t *fdt = get_fd_table();
     if (fdt) {
@@ -65,42 +73,13 @@ int32_t sys_exit(uint32_t status, uint32_t arg1, uint32_t arg2, uint32_t arg3, u
 
     process_t *current = process_current();
     if (current && current->pid > 1) {
-        if (current->kernel_stack) {
-            kfree((void *)current->kernel_stack);
-            current->kernel_stack = 0;
-        }
-        if (current->elf_proc) {
-            elf_free_process((user_process_t *)current->elf_proc);
-            current->elf_proc = NULL;
-        }
-        process_kill(current->pid);
+        extern void gui_win_cleanup_pid(uint32_t pid);
+        gui_win_cleanup_pid((uint32_t)current->pid);
+
+        process_exit((int32_t)status);
     }
 
-    process_set_current(1);
-
-    extern void *kmalloc(uint32_t size);
-    uint32_t new_stack;
-    if (shell_stack_top != 0) {
-        new_stack = shell_stack_top;
-    } else {
-        new_stack = (uint32_t)kmalloc(8192) + 8192;
-    }
-
-    __asm__ volatile (
-        "mov $0x10, %%ax\n"
-        "mov %%ax, %%ds\n"
-        "mov %%ax, %%es\n"
-        "mov %%ax, %%fs\n"
-        "mov %%ax, %%gs\n"
-        "mov %%ax, %%ss\n"
-        "mov %0, %%esp\n"
-        "mov %0, %%ebp\n"
-        "sti\n"
-        "jmp *%1\n"
-        :
-        : "r"(new_stack), "r"(shell_run)
-        : "eax", "memory"
-    );
+    user_resume_kernel();
 
     cli();
     for (;;) {
@@ -188,7 +167,7 @@ int32_t sys_sigprocmask(uint32_t how, uint32_t set, uint32_t oldset, uint32_t ar
     sigset_t *s = NULL, *os = NULL;
     if (set && validate_user_ptr(set, sizeof(sigset_t))) s = (sigset_t *)set;
     if (oldset && validate_user_ptr(oldset, sizeof(sigset_t))) os = (sigset_t *)oldset;
-    
+
     if (how == 0) return signal_block(s, os);
     else if (how == 1) return signal_unblock(s, os);
     else return signal_setmask(s, os);
@@ -261,5 +240,5 @@ int32_t sys_mprotect_handler(uint32_t addr, uint32_t length, uint32_t prot, uint
 int32_t sys_brk_handler(uint32_t addr, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
 {
     (void)arg1; (void)arg2; (void)arg3; (void)arg4;
-    return (int32_t)addr;
+    return usrheap_brk(addr);
 }

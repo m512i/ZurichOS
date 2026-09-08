@@ -25,6 +25,7 @@
 #define WIN_FLAG_MINIMIZED  (1 << 5)
 #define WIN_FLAG_MAXIMIZED  (1 << 6)
 #define WIN_FLAG_RESIZING   (1 << 7)
+#define WIN_FLAG_NOFILTER   (1 << 8)
 
 /* Animation types */
 #define ANIM_NONE       0
@@ -56,20 +57,42 @@
 #define GUI_MIN_WIN_W       120
 #define GUI_MIN_WIN_H       80
 
-/* GUI color scheme - Windows 11 inspired dark theme */
-#define GUI_COLOR_DESKTOP       FB_RGB(16, 16, 16)
-#define GUI_COLOR_TASKBAR       FB_RGB(32, 32, 32)
-#define GUI_COLOR_TASKBAR_TEXT  FB_RGB(200, 200, 200)
-#define GUI_COLOR_TITLEBAR      FB_RGB(32, 32, 32)
-#define GUI_COLOR_TITLEBAR_ACTIVE FB_RGB(40, 40, 40)
-#define GUI_COLOR_TITLE_TEXT    FB_RGB(230, 230, 230)
-#define GUI_COLOR_WINDOW_BG     FB_RGB(32, 32, 32)
-#define GUI_COLOR_WINDOW_BORDER FB_RGB(58, 58, 58)
-#define GUI_COLOR_CLOSE_BTN     FB_RGB(50, 50, 50)
-#define GUI_COLOR_CLOSE_HOVER   FB_RGB(196, 43, 28)
-#define GUI_COLOR_CLOCK_TEXT    FB_RGB(255, 255, 255)
-#define GUI_COLOR_BTN_BG        FB_RGB(45, 45, 45)
-#define GUI_COLOR_BTN_HOVER     FB_RGB(55, 55, 55)
+#define GUI_BAR          FB_RGB(14, 15, 19)   /* taskbar / panels       */
+#define GUI_SURFACE      FB_RGB(21, 22, 27)   /* windows / menus        */
+#define GUI_SURFACE_ALT  FB_RGB(28, 30, 36)   /* inset / idle pills     */
+#define GUI_SURFACE_LIFT FB_RGB(38, 40, 48)   /* hover / active pills   */
+#define GUI_EDGE         FB_RGB(56, 58, 66)   /* hairlines / borders    */
+#define GUI_TEXT         FB_RGB(214, 217, 224)
+#define GUI_TEXT_DIM     FB_RGB(140, 144, 155)
+#define GUI_TEXT_FAINT   FB_RGB(96, 100, 108)
+#define GUI_ACCENT       FB_RGB(86, 156, 214)
+#define GUI_ACCENT_HI    FB_RGB(113, 181, 235)
+#define GUI_ACCENT_PILL  FB_RGB(38, 55, 72)   /* accent-tinted pill bg  */
+#define GUI_DANGER       FB_RGB(196, 43, 28)
+#define GUI_DANGER_HI    FB_RGB(220, 60, 45)
+#define GUI_PANEL_RADIUS 8
+#define GUI_PILL_RADIUS  6
+
+#define GUI_COLOR_DESKTOP       GUI_BAR
+#define GUI_COLOR_TASKBAR       GUI_BAR
+#define GUI_COLOR_TASKBAR_TEXT  GUI_TEXT
+#define GUI_COLOR_TITLEBAR      GUI_SURFACE
+#define GUI_COLOR_TITLEBAR_ACTIVE GUI_SURFACE_LIFT
+#define GUI_COLOR_TITLE_TEXT    GUI_TEXT
+#define GUI_COLOR_WINDOW_BG     GUI_SURFACE
+#define GUI_COLOR_WINDOW_BORDER GUI_EDGE
+#define GUI_COLOR_CLOSE_BTN     GUI_SURFACE_LIFT
+#define GUI_COLOR_CLOSE_HOVER   GUI_DANGER
+#define GUI_COLOR_CLOCK_TEXT    GUI_TEXT
+#define GUI_COLOR_BTN_BG        GUI_SURFACE_ALT
+#define GUI_COLOR_BTN_HOVER     GUI_SURFACE_LIFT
+
+void gui_fill_round(int x, int y, int w, int h, int r, uint32_t color);
+void gui_fill_round_a(int x, int y, int w, int h, int r, uint32_t rgb, unsigned int a);
+void gui_draw_round_outline(int x, int y, int w, int h, int r, uint32_t color);
+void gui_soft_shadow(int x, int y, int w, int h, int r);
+void gui_draw_text_center(int x, int y, int w, int h, const char *s, int px,
+                          uint32_t fg, uint32_t bg);
 
 /* Window paint callback: called when window content area needs redraw */
 typedef void (*gui_paint_fn)(int win_id, int cx, int cy, int cw, int ch);
@@ -132,9 +155,12 @@ void gui_init(void);
 /* Enter the GUI event loop (replaces shell_run) */
 void gui_run(void);
 
+int gui_composer_tick(void);
+
 /* Window management */
 int gui_create_window(const char *title, int x, int y, int w, int h, uint32_t flags);
 void gui_destroy_window(int id);
+void gui_destroy_window_immediate(int id);
 void gui_destroy_all_windows(void);
 gui_window_t *gui_get_window(int id);
 void gui_set_paint_callback(int id, gui_paint_fn fn);
@@ -187,5 +213,7 @@ int gui_wallpaper_load(const char *path);
 void gui_wallpaper_draw(void);
 int gui_wallpaper_loaded(void);
 void gui_wallpaper_generate(void);
+
+int gui_browser_create(void);
 
 #endif

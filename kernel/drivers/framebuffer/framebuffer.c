@@ -282,12 +282,32 @@ void fb_flush(void)
     if (fb_dirty_y1 > (int)fb.height) fb_dirty_y1 = (int)fb.height;
     if (fb_dirty_x0 < 0) fb_dirty_x0 = 0;
     if (fb_dirty_y0 < 0) fb_dirty_y0 = 0;
+    if (fb_dirty_x0 > (int)fb.width) fb_dirty_x0 = (int)fb.width;
+    if (fb_dirty_y0 > (int)fb.height) fb_dirty_y0 = (int)fb.height;
+    if (fb_dirty_x0 >= fb_dirty_x1 || fb_dirty_y0 >= fb_dirty_y1) {
+        fb_dirty_reset();
+        return;
+    }
 
     uint32_t pitch_dwords = fb.pitch >> 2;
+    uint32_t size_dwords = fb.size >> 2;
+
+    if (pitch_dwords == 0 || (uint32_t)fb.height * pitch_dwords > size_dwords ||
+        (uint32_t)fb.width > pitch_dwords) {
+        fb_swap_buffers();
+        fb_dirty_reset();
+        return;
+    }
+
     for (int y = fb_dirty_y0; y < fb_dirty_y1; y++) {
-        uint32_t *src = fb.back_buffer + y * pitch_dwords + fb_dirty_x0;
-        uint32_t *dst = fb.addr + y * pitch_dwords + fb_dirty_x0;
+        uint32_t row_off = (uint32_t)y * pitch_dwords + (uint32_t)fb_dirty_x0;
         uint32_t count = (uint32_t)(fb_dirty_x1 - fb_dirty_x0);
+        if (row_off > size_dwords || count > size_dwords - row_off) {
+            if (row_off > size_dwords) break;
+            count = size_dwords - row_off;
+        }
+        uint32_t *src = fb.back_buffer + row_off;
+        uint32_t *dst = fb.addr + row_off;
         memcpy(dst, src, count * 4);
     }
 
@@ -875,6 +895,7 @@ void fb_console_highlight(uint32_t r0, uint32_t c0, uint32_t r1, uint32_t c1)
         r0 = r1; c0 = c1;
         r1 = tr; c1 = tc;
     }
+    if (r0 >= fb.text_rows) r0 = fb.text_rows - 1;
     if (r1 >= fb.text_rows) r1 = fb.text_rows - 1;
     if (c0 >= fb.text_cols) c0 = fb.text_cols - 1;
     if (c1 >= fb.text_cols) c1 = fb.text_cols - 1;

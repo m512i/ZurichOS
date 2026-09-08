@@ -19,6 +19,11 @@ void *calloc(size_t nmemb, size_t size);
 void *realloc(void *ptr, size_t size);
 int atoi(const char *str);
 long atol(const char *str);
+double atof(const char *str);
+int abs(int n);
+long labs(long n);
+char *getenv(const char *name);
+int system(const char *command);
 char *itoa(int value, char *str, int base);
 
 #endif

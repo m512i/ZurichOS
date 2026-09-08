@@ -289,6 +289,7 @@ static void find_recursive(vfs_node_t *dir, const char *prefix,
     dirent_t *entry;
 
     while ((entry = vfs_readdir(dir, index++)) != NULL) {
+        if (shell_check_interrupted()) break;
         if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0)
             continue;
 

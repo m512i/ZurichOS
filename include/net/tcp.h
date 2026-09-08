@@ -33,12 +33,14 @@ typedef struct tcp_header {
     uint16_t dest_port;
     uint32_t seq_num;
     uint32_t ack_num;
-    uint8_t data_offset;  
+    uint8_t data_offset;
     uint8_t flags;
     uint16_t window;
     uint16_t checksum;
     uint16_t urgent_ptr;
 } __attribute__((packed)) tcp_header_t;
+
+#define TCP_RECV_BUF_SIZE  16384
 
 typedef struct tcp_conn {
     uint32_t local_ip;
@@ -49,8 +51,11 @@ typedef struct tcp_conn {
     uint32_t ack;
     tcp_state_t state;
     uint8_t *recv_buf;
-    uint16_t recv_len;
+    uint32_t recv_len;
+    uint32_t recv_wpos;
+    uint32_t recv_rpos;
     uint8_t in_use;
+    uint8_t remote_closed;
 } tcp_conn_t;
 
 void tcp_init(void);

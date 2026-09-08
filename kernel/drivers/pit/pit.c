@@ -13,20 +13,44 @@
 static volatile uint64_t pit_ticks = 0;
 static uint32_t pit_freq = 0;
 
+/* User-mode preemption hook. Fires only when the timer interrupted a ring-3
+ * process (CS == 0x3B), i.e. on the process's own kernel stack with a clean
+ * ISR epilogue frame. Sends the EOI here because user_process_tick_preempt
+ * iret's to the kernel driver loop and irq_handler's epilogue never runs i guess bro */
+static void maybe_preempt_user(registers_t *regs)
+{
+    task_t *ct = task_current();
+    if (!ct || !ct->is_user) return;
+    if (regs->cs != 0x3B) return;
+
+    if (idt_is_apic_mode()) {
+        lapic_eoi();
+    } else {
+        outb(0x20, 0x20);
+    }
+
+    user_process_tick_preempt((uint32_t)regs + 4);
+
+    cli();
+    for (;;) {
+        __asm__ volatile("hlt");
+    }
+}
+
 static void pit_handler(registers_t *regs)
 {
-    (void)regs;
     pit_ticks++;
     mouse_tick();
+    maybe_preempt_user(regs);
     scheduler_tick();
 }
 
 static void lapic_timer_irq_handler(registers_t *regs)
 {
-    (void)regs;
     pit_ticks++;
     lapic_timer_handler();
     mouse_tick();
+    maybe_preempt_user(regs);
     scheduler_tick();
 }
 
@@ -36,15 +60,15 @@ void pit_init(uint32_t frequency)
 
     if (divisor < 1) divisor = 1;
     if (divisor > 65535) divisor = 65535;
-    
+
     pit_freq = PIT_FREQUENCY / divisor;
-    
+
     register_interrupt_handler(32, pit_handler);
-    
+
     outb(PIT_COMMAND, PIT_CMD_CHANNEL0 | PIT_CMD_LOHIBYTE | PIT_CMD_MODE3 | PIT_CMD_BINARY);
-    outb(PIT_CHANNEL0, (uint8_t)(divisor & 0xFF));         
-    outb(PIT_CHANNEL0, (uint8_t)((divisor >> 8) & 0xFF));  
-    
+    outb(PIT_CHANNEL0, (uint8_t)(divisor & 0xFF));
+    outb(PIT_CHANNEL0, (uint8_t)((divisor >> 8) & 0xFF));
+
     pit_ticks = 0;
 }
 
@@ -79,6 +103,6 @@ void pit_sleep_ms(uint32_t ms)
 {
     uint64_t target = pit_ticks + (ms * pit_freq) / 1000;
     while (pit_ticks < target) {
-        hlt();  
+        hlt();
     }
 }

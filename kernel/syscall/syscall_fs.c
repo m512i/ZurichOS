@@ -286,3 +286,210 @@ int32_t sys_stat(uint32_t path, uint32_t stat_buf, uint32_t arg2, uint32_t arg3,
 
     return 0;
 }
+
+/* getdents: read directory entries
+ * path_ptr = path string to directory
+ * buf = user buffer for dirent structs: { uint32_t inode; uint16_t reclen; uint8_t type; char name[] }
+ * count = buffer size
+ */
+int32_t sys_getdents(uint32_t path_ptr, uint32_t buf, uint32_t count, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg3; (void)arg4;
+
+    if (!validate_user_string(path_ptr, VFS_MAX_PATH)) return -14;
+    if (!validate_user_ptr(buf, count)) return -14;
+
+    char *pathname = (char *)path_ptr;
+    vfs_node_t *dir = vfs_lookup(pathname);
+    if (!dir) return -2;
+    if (!(dir->flags & VFS_DIRECTORY)) return -20;
+
+    uint8_t *out = (uint8_t *)buf;
+    uint32_t pos = 0;
+    uint32_t index = 0;
+
+    while (1) {
+        dirent_t *de = vfs_readdir(dir, index);
+        if (!de) break;
+
+        uint32_t namelen = 0;
+        while (de->name[namelen] && namelen < VFS_MAX_NAME) namelen++;
+        uint32_t reclen = 4 + 2 + 1 + namelen + 1;
+        reclen = (reclen + 3) & ~3;
+
+        if (pos + reclen > count) break;
+
+        *(uint32_t *)(out + pos) = de->inode;
+        *(uint16_t *)(out + pos + 4) = (uint16_t)reclen;
+        vfs_node_t *child = vfs_finddir(dir, de->name);
+        out[pos + 6] = (child && (child->flags & VFS_DIRECTORY)) ? 4 : 8;
+        for (uint32_t i = 0; i < namelen; i++)
+            out[pos + 7 + i] = de->name[i];
+        out[pos + 7 + namelen] = '\0';
+
+        pos += reclen;
+        index++;
+    }
+
+    return (int32_t)pos;
+}
+
+int32_t sys_chdir(uint32_t path_ptr, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+
+    if (!validate_user_string(path_ptr, VFS_MAX_PATH)) return -14;
+
+    char *pathname = (char *)path_ptr;
+    vfs_node_t *node = vfs_lookup(pathname);
+    if (!node) return -2;
+    if (!(node->flags & VFS_DIRECTORY)) return -20;
+
+    process_t *proc = process_current();
+    if (!proc) return -1;
+
+    strncpy(proc->cwd, pathname, 255);
+    proc->cwd[255] = '\0';
+    return 0;
+}
+
+int32_t sys_getcwd(uint32_t buf, uint32_t size, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg2; (void)arg3; (void)arg4;
+
+    if (!validate_user_ptr(buf, size)) return -14;
+
+    process_t *proc = process_current();
+    if (!proc) return -1;
+
+    uint32_t len = 0;
+    while (proc->cwd[len] && len < 255) len++;
+    if (len + 1 > size) return -34;
+
+    char *outbuf = (char *)buf;
+    for (uint32_t i = 0; i <= len; i++) outbuf[i] = proc->cwd[i];
+
+    return (int32_t)len;
+}
+
+int32_t sys_mkdir(uint32_t path_ptr, uint32_t mode, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)mode; (void)arg2; (void)arg3; (void)arg4;
+
+    if (!validate_user_string(path_ptr, VFS_MAX_PATH)) return -14;
+
+    char *pathname = (char *)path_ptr;
+
+    /* Split into parent path and new dir name */
+    char path_copy[VFS_MAX_PATH];
+    strncpy(path_copy, pathname, VFS_MAX_PATH - 1);
+    path_copy[VFS_MAX_PATH - 1] = '\0';
+
+    /* Strip trailing slashes so "./.savegame/" resolves the parent cleanly */
+    size_t plen = 0;
+    while (plen < VFS_MAX_PATH - 1 && path_copy[plen]) plen++;
+    while (plen > 0 && path_copy[plen - 1] == '/') {
+        path_copy[--plen] = '\0';
+    }
+    if (plen == 0) return -22;
+
+    char *last_slash = NULL;
+    for (char *p = path_copy; *p; p++) {
+        if (*p == '/') last_slash = p;
+    }
+
+    if (!last_slash) return -22;
+
+    *last_slash = '\0';
+    char *dirname = last_slash + 1;
+    if (!dirname[0]) return -22;
+
+    vfs_node_t *parent;
+    if (last_slash == path_copy) {
+        parent = vfs_get_root();
+    } else {
+        parent = vfs_lookup(path_copy);
+    }
+
+    if (!parent || !(parent->flags & VFS_DIRECTORY)) return -2;
+
+    return vfs_create(parent, dirname, VFS_DIRECTORY);
+}
+
+int32_t sys_rmdir(uint32_t path_ptr, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+
+    if (!validate_user_string(path_ptr, VFS_MAX_PATH)) return -14;
+
+    char *pathname = (char *)path_ptr;
+
+    char path_copy[VFS_MAX_PATH];
+    strncpy(path_copy, pathname, VFS_MAX_PATH - 1);
+    path_copy[VFS_MAX_PATH - 1] = '\0';
+
+    /* Strip trailing slashes so parents resolve cleanly */
+    size_t plen = 0;
+    while (plen < VFS_MAX_PATH - 1 && path_copy[plen]) plen++;
+    while (plen > 0 && path_copy[plen - 1] == '/') {
+        path_copy[--plen] = '\0';
+    }
+    if (plen == 0) return -22;
+
+    char *last_slash = NULL;
+    for (char *p = path_copy; *p; p++) {
+        if (*p == '/') last_slash = p;
+    }
+
+    if (!last_slash) return -22;
+
+    *last_slash = '\0';
+    char *dirname = last_slash + 1;
+    if (!dirname[0]) return -22;
+
+    vfs_node_t *parent;
+    if (last_slash == path_copy) {
+        parent = vfs_get_root();
+    } else {
+        parent = vfs_lookup(path_copy);
+    }
+
+    if (!parent || !(parent->flags & VFS_DIRECTORY)) return -2;
+
+    return vfs_unlink(parent, dirname);
+}
+
+int32_t sys_unlink(uint32_t path_ptr, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+
+    if (!validate_user_string(path_ptr, VFS_MAX_PATH)) return -14;
+
+    char *pathname = (char *)path_ptr;
+
+    char path_copy[VFS_MAX_PATH];
+    strncpy(path_copy, pathname, VFS_MAX_PATH - 1);
+    path_copy[VFS_MAX_PATH - 1] = '\0';
+
+    char *last_slash = NULL;
+    for (char *p = path_copy; *p; p++) {
+        if (*p == '/') last_slash = p;
+    }
+
+    if (!last_slash) return -22;
+
+    *last_slash = '\0';
+    char *filename = last_slash + 1;
+    if (!filename[0]) return -22;
+
+    vfs_node_t *parent;
+    if (last_slash == path_copy) {
+        parent = vfs_get_root();
+    } else {
+        parent = vfs_lookup(path_copy);
+    }
+
+    if (!parent || !(parent->flags & VFS_DIRECTORY)) return -2;
+
+    return vfs_unlink(parent, filename);
+}

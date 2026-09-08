@@ -50,8 +50,19 @@ boot_page_directory:
 boot_page_table_identity:
     resb 4096
 
-; Page table for higher-half mapping
+; Page tables for higher-half mapping.
+; The kernel (text/rodata/data/bss, incl. ~2.3 MB embedded font) now spans
+; up to ~6 MB physical, so the temporary boot mapping covers 16 MB.
 boot_page_table_kernel:
+    resb 4096
+
+boot_page_table_kernel2:
+    resb 4096
+
+boot_page_table_kernel3:
+    resb 4096
+
+boot_page_table_kernel4:
     resb 4096
 
 ; Bootstrap Code runs with paging disabled
@@ -64,6 +75,7 @@ _start:
 
     mov [multiboot_info_ptr], ebx
     mov [multiboot_magic], eax
+
     mov esp, boot_stack_top
     mov ecx, 1024
     xor eax, eax
@@ -78,30 +90,69 @@ _start:
     add eax, 4096           
     add edi, 4
     loop .fill_identity
-    mov edi, boot_page_table_kernel
-    mov eax, 0x00000003    
-    mov ecx, 1024
 
+    ; higher-half tables: physical 0-4, 4-8, 8-12, 12-16 MB
+    mov edi, boot_page_table_kernel
+    mov eax, 0x00000003
+    mov ecx, 1024
 .fill_kernel:
     mov [edi], eax
     add eax, 4096
     add edi, 4
     loop .fill_kernel
 
+    mov edi, boot_page_table_kernel2
+    mov eax, 0x00400003
+    mov ecx, 1024
+.fill_kernel2:
+    mov [edi], eax
+    add eax, 4096
+    add edi, 4
+    loop .fill_kernel2
+
+    mov edi, boot_page_table_kernel3
+    mov eax, 0x00800003
+    mov ecx, 1024
+.fill_kernel3:
+    mov [edi], eax
+    add eax, 4096
+    add edi, 4
+    loop .fill_kernel3
+
+    mov edi, boot_page_table_kernel4
+    mov eax, 0x00C00003
+    mov ecx, 1024
+.fill_kernel4:
+    mov [edi], eax
+    add eax, 4096
+    add edi, 4
+    loop .fill_kernel4
+
     ; Entry 0: Identity map (first 4 MB)
     mov eax, boot_page_table_identity
     or eax, 0x03            ; Present + RW
     mov [boot_page_directory + 0*4], eax
 
-    ; Entry 768 (0xC0000000 >> 22 = 768): Higher-half kernel
+    ; Entries 768-771 (0xC0000000 >> 22): Higher-half kernel (16 MB)
     mov eax, boot_page_table_kernel
     or eax, 0x03            ; Present + RW
     mov [boot_page_directory + KERNEL_PAGE_INDEX*4], eax
+    mov eax, boot_page_table_kernel2
+    or eax, 0x03
+    mov [boot_page_directory + (KERNEL_PAGE_INDEX+1)*4], eax
+    mov eax, boot_page_table_kernel3
+    or eax, 0x03
+    mov [boot_page_directory + (KERNEL_PAGE_INDEX+2)*4], eax
+    mov eax, boot_page_table_kernel4
+    or eax, 0x03
+    mov [boot_page_directory + (KERNEL_PAGE_INDEX+3)*4], eax
+
     mov eax, boot_page_directory
     mov cr3, eax
     mov eax, cr0
     or eax, 0x80000000
     mov cr0, eax
+
     mov eax, higher_half
     jmp eax
 
@@ -112,6 +163,7 @@ higher_half:
     mov eax, cr3
     mov cr3, eax
     mov esp, kernel_stack_top
+
     push dword [multiboot_magic + KERNEL_VMA]      
     push dword [multiboot_info_ptr + KERNEL_VMA]
 

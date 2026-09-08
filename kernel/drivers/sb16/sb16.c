@@ -32,26 +32,26 @@
 
 #define DMA_BUF_SIZE    65536
 #define SLOT_SIZE       32768
-#define DMA_BUF_PHYS    0x10000   
+#define DMA_BUF_PHYS    0x10000
 
 static volatile int sb16_present = 0;
 
 
 static volatile int sb16_playing = 0;
-static volatile int have_slot[2];     
-static volatile int current_slot;     
-static volatile int slot_done;        
+static volatile int have_slot[2];
+static volatile int current_slot;
+static volatile int slot_done;
 
 
 static uint8_t *dma_buf = NULL;
 static uint32_t dma_buf_phys = 0;
 
 
-#define PCM_RING_SIZE  (256 * 1024)  
-static uint8_t *pcm_ring = NULL;     
-static volatile uint32_t pcm_wr;     
-static volatile uint32_t pcm_rd;     
-static volatile int pcm_finished;    
+#define PCM_RING_SIZE  (256 * 1024)
+static uint8_t *pcm_ring = NULL;
+static volatile uint32_t pcm_wr;
+static volatile uint32_t pcm_rd;
+static volatile int pcm_finished;
 
 
 
@@ -94,10 +94,8 @@ static int dsp_reset(void)
 
 static void dsp_pause(void)
 {
-    dsp_write(DSP_CMD_STOP_8);  
+    dsp_write(DSP_CMD_STOP_8);
 }
-
-
 
 static void dma_program(void)
 {
@@ -105,51 +103,45 @@ static void dma_program(void)
     uint16_t offset = dma_buf_phys & 0xFFFF;
     uint16_t count = DMA_BUF_SIZE - 1;
 
-    outb(DMA1_MASK_REG, 0x05);       
-    outb(DMA1_CLEAR_FF, 0x00);       
-    
+    outb(DMA1_MASK_REG, 0x05);
+    outb(DMA1_CLEAR_FF, 0x00);
+
     outb(DMA1_MODE_REG, 0x59);
     outb(DMA1_CH1_PAGE, page);
     outb(DMA1_CH1_ADDR, (uint8_t)(offset & 0xFF));
     outb(DMA1_CH1_ADDR, (uint8_t)(offset >> 8));
     outb(DMA1_CH1_COUNT, (uint8_t)(count & 0xFF));
     outb(DMA1_CH1_COUNT, (uint8_t)(count >> 8));
-    outb(DMA1_MASK_REG, 0x01);       
+    outb(DMA1_MASK_REG, 0x01);
 }
-
 
 static void dsp_program(uint16_t sample_rate)
 {
-    
+
     dsp_write(DSP_CMD_SET_RATE);
     dsp_write((uint8_t)(sample_rate >> 8));
     dsp_write((uint8_t)(sample_rate & 0xFF));
 
-    
+
     dsp_write(DSP_CMD_PLAY_8_AUTO);
     dsp_write(DSP_MODE_MONO_UNSIGNED);
 
-    
+
     uint16_t cnt = SLOT_SIZE - 1;
     dsp_write((uint8_t)(cnt & 0xFF));
     dsp_write((uint8_t)(cnt >> 8));
 }
 
-
-
 static void sb16_isr(registers_t *regs)
 {
     (void)regs;
 
-    
     inb(SB16_ACK_8);
 
-    
     int finished_slot = current_slot;
     have_slot[finished_slot] = 0;
     current_slot ^= 1;
 
-    
     if (pcm_ring) {
         uint32_t avail = pcm_wr - pcm_rd;
         if (avail > 0) {
@@ -170,13 +162,12 @@ static void sb16_isr(registers_t *regs)
             pcm_rd += to_copy;
             have_slot[finished_slot] = 1;
         } else if (pcm_finished) {
-            
+
             dsp_pause();
             sb16_playing = 0;
         }
     }
 
-    
     if (!have_slot[current_slot]) {
         dsp_pause();
         sb16_playing = 0;
@@ -185,8 +176,6 @@ static void sb16_isr(registers_t *regs)
     slot_done = 1;
     lapic_eoi();
 }
-
-
 
 int sb16_init(void)
 {
@@ -207,7 +196,6 @@ int sb16_init(void)
         return -1;
     }
 
-    
     dma_buf_phys = DMA_BUF_PHYS;
     dma_buf = (uint8_t *)0xC8000000;
     for (uint32_t i = 0; i < DMA_BUF_SIZE; i += 4096) {
@@ -215,14 +203,12 @@ int sb16_init(void)
     }
     memset(dma_buf, 128, DMA_BUF_SIZE);
 
-    
     dsp_write(DSP_CMD_SPEAKER_ON);
     outb(SB16_MIXER_ADDR, 0x22);
     outb(SB16_MIXER_DATA, 0xFF);
     outb(SB16_MIXER_ADDR, 0x04);
     outb(SB16_MIXER_DATA, 0xFF);
 
-    
     register_interrupt_handler(SB16_IRQ_VECTOR, sb16_isr);
     outb(SB16_MIXER_ADDR, 0x80);
     outb(SB16_MIXER_DATA, 0x02);
@@ -241,14 +227,11 @@ void sb16_stop(void)
     sb16_playing = 0;
 }
 
-
-
 static void pcm_ring_ensure(void)
 {
     if (!pcm_ring)
         pcm_ring = (uint8_t *)kmalloc(PCM_RING_SIZE);
 }
-
 
 void sb16_ring_reset(void)
 {
@@ -257,7 +240,6 @@ void sb16_ring_reset(void)
     pcm_rd = 0;
     pcm_finished = 0;
 }
-
 
 uint32_t sb16_ring_write(const uint8_t *data, uint32_t len)
 {
@@ -284,7 +266,7 @@ void sb16_ring_mark_done(void)
 
 void sb16_start_async(uint16_t sample_rate)
 {
-    
+
     for (int s = 0; s < 2; s++) {
         uint8_t *dst = dma_buf + s * SLOT_SIZE;
         uint32_t avail = pcm_wr - pcm_rd;

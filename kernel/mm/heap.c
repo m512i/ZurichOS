@@ -36,12 +36,12 @@ static inline void heap_spin_unlock(void)
 }
 
 typedef struct heap_block {
-    uint32_t size;              
-    uint32_t user_size;         
-    uint32_t magic;            
-    struct heap_block *next;    
-    struct heap_block *prev;    
-    uint8_t free;               
+    uint32_t size;
+    uint32_t user_size;
+    uint32_t magic;
+    struct heap_block *next;
+    struct heap_block *prev;
+    uint8_t free;
 } heap_block_t;
 
 #define HEAP_MAGIC      0xDEADBEEF
@@ -74,11 +74,11 @@ void heap_init(uint32_t start, uint32_t size)
 static int heap_expand(uint32_t size)
 {
     uint32_t new_end = ALIGN_UP(heap_end + size, PAGE_SIZE);
-    
+
     if (new_end > heap_max) {
-        return -1; 
+        return -1;
     }
-    
+
     for (uint32_t addr = heap_end; addr < new_end; addr += PAGE_SIZE) {
         uint32_t phys = pmm_alloc_frame();
         if (!phys) {
@@ -86,7 +86,7 @@ static int heap_expand(uint32_t size)
         }
         vmm_map_page(addr, phys, PAGE_KERNEL);
     }
-    
+
     heap_end = new_end;
     return 0;
 }
@@ -108,7 +108,7 @@ void *kmalloc(uint32_t size)
     if (size == 0) {
         return NULL;
     }
-    
+
     heap_spin_lock();
 
     uint32_t user_size = size;
@@ -116,7 +116,7 @@ void *kmalloc(uint32_t size)
     if (size < HEAP_MIN_SIZE) {
         size = HEAP_MIN_SIZE;
     }
-    
+
     heap_block_t *block = free_list;
     while (block) {
         if (block->free && block->size >= size) {
@@ -127,38 +127,38 @@ void *kmalloc(uint32_t size)
                 new_block->free = 1;
                 new_block->next = block->next;
                 new_block->prev = block;
-                
+
                 if (block->next) {
                     block->next->prev = new_block;
                 }
                 block->next = new_block;
                 block->size = size;
             }
-            
+
             block->free = 0;
             block->user_size = user_size;
             void *ptr = (void *)((uint8_t *)block + HEADER_SIZE);
             set_guard(ptr, user_size);
-            
+
             total_allocations++;
             current_allocations++;
             bytes_allocated += user_size;
             if (current_allocations > peak_allocations) peak_allocations = current_allocations;
             if (bytes_allocated > peak_bytes) peak_bytes = bytes_allocated;
-            
+
             heap_spin_unlock();
             return ptr;
         }
         block = block->next;
     }
-    
+
     uint32_t needed = HEADER_SIZE + size;
     uint32_t old_end = heap_end;
     if (heap_expand(needed) != 0) {
         heap_spin_unlock();
         return NULL;
     }
-    
+
     block = (heap_block_t *)old_end;
     block->size = size;
     block->user_size = user_size;
@@ -166,7 +166,7 @@ void *kmalloc(uint32_t size)
     block->free = 0;
     block->next = NULL;
     block->prev = NULL;
-    
+
     if (free_list == NULL) {
         free_list = block;
     } else {
@@ -177,16 +177,16 @@ void *kmalloc(uint32_t size)
         last->next = block;
         block->prev = last;
     }
-    
+
     void *ptr = (void *)((uint8_t *)block + HEADER_SIZE);
     set_guard(ptr, user_size);
-    
+
     total_allocations++;
     current_allocations++;
     bytes_allocated += user_size;
     if (current_allocations > peak_allocations) peak_allocations = current_allocations;
     if (bytes_allocated > peak_bytes) peak_bytes = bytes_allocated;
-    
+
     heap_spin_unlock();
     return ptr;
 }
@@ -198,22 +198,22 @@ void *kmalloc_aligned(uint32_t size, uint32_t alignment)
     if (!ptr) {
         return NULL;
     }
-    
+
     uintptr_t addr = (uintptr_t)ptr + sizeof(void *);
     uintptr_t aligned = ALIGN_UP(addr, alignment);
-    
+
     ((void **)aligned)[-1] = ptr;
-    
+
     return (void *)aligned;
 }
 
 int heap_check_overflow(void *ptr)
 {
     if (!ptr) return 0;
-    
+
     heap_block_t *block = (heap_block_t *)((uint8_t *)ptr - HEADER_SIZE);
     if (block->magic != HEAP_MAGIC) return 0;
-    
+
     return check_guard(ptr, block->user_size);
 }
 
@@ -222,27 +222,27 @@ void kfree(void *ptr)
     if (!ptr) {
         return;
     }
-    
+
     heap_spin_lock();
 
     heap_block_t *block = (heap_block_t *)((uint8_t *)ptr - HEADER_SIZE);
-    
+
     if (block->magic != HEAP_MAGIC) {
         heap_spin_unlock();
-        return; 
+        return;
     }
-    
+
     if (!check_guard(ptr, block->user_size)) {
         extern void serial_puts(const char *);
         serial_puts("[HEAP] WARNING: Buffer overflow detected on free!\n");
     }
-    
+
     total_frees++;
     current_allocations--;
     bytes_allocated -= block->user_size;
-    
+
     block->free = 1;
-    
+
     if (block->next && block->next->free) {
         block->size += HEADER_SIZE + block->next->size;
         block->next = block->next->next;
@@ -250,7 +250,7 @@ void kfree(void *ptr)
             block->next->prev = block;
         }
     }
-    
+
     if (block->prev && block->prev->free) {
         block->prev->size += HEADER_SIZE + block->size;
         block->prev->next = block->next;
@@ -267,12 +267,12 @@ void kfree_aligned(void *ptr)
     if (!ptr) {
         return;
     }
-    
+
     void *original = ((void **)ptr)[-1];
     kfree(original);
 }
 
-void heap_get_stats(uint32_t *allocs, uint32_t *frees, uint32_t *current, 
+void heap_get_stats(uint32_t *allocs, uint32_t *frees, uint32_t *current,
                     uint32_t *bytes, uint32_t *peak_allocs, uint32_t *peak_b)
 {
     if (allocs) *allocs = total_allocations;
@@ -286,4 +286,87 @@ void heap_get_stats(uint32_t *allocs, uint32_t *frees, uint32_t *current,
 int heap_check_leaks(void)
 {
     return (total_allocations != total_frees) ? (total_allocations - total_frees) : 0;
+}
+
+int heap_validate(void)
+{
+    extern void serial_puts(const char *);
+    heap_block_t *block = free_list;
+    int count = 0;
+
+    if (!block) {
+        serial_puts("[HEAP] OK (empty)\n");
+        return 0;
+    }
+
+    while (block) {
+        if ((uint32_t)block < 0xC0000000 || (uint32_t)block > 0xD2000000) {
+            serial_puts("[HEAP] CORRUPT: block ptr=0x");
+            goto print_addr;
+        }
+        if (block->magic != HEAP_MAGIC) {
+            serial_puts("[HEAP] CORRUPT: bad magic at 0x");
+            {
+                uint32_t addr = (uint32_t)block;
+                char hx[9];
+                for (int k = 7; k >= 0; k--) {
+                    int n = (addr >> (k * 4)) & 0xF;
+                    hx[7-k] = n < 10 ? '0' + n : 'A' + n - 10;
+                }
+                hx[8] = '\0';
+                serial_puts(hx);
+            }
+            serial_puts(" magic=0x");
+            {
+                uint32_t val = block->magic;
+                char hx[9];
+                for (int k = 7; k >= 0; k--) {
+                    int n = (val >> (k * 4)) & 0xF;
+                    hx[7-k] = n < 10 ? '0' + n : 'A' + n - 10;
+                }
+                hx[8] = '\0';
+                serial_puts(hx);
+            }
+            serial_puts(" block#");
+            {
+                char nb[8]; int ni = 0;
+                if (count == 0) nb[ni++] = '0';
+                else { char t[8]; int ti = 0; int v = count; while(v){t[ti++]='0'+v%10;v/=10;} while(ti)nb[ni++]=t[--ti]; }
+                nb[ni] = '\0';
+                serial_puts(nb);
+            }
+            serial_puts("\n");
+            return -1;
+        }
+        block = block->next;
+        count++;
+        if (count > 100000) {
+            serial_puts("[HEAP] CORRUPT: infinite loop\n");
+            return -1;
+        }
+    }
+    serial_puts("[HEAP] OK (");
+    {
+        char nb[8]; int ni = 0;
+        if (count == 0) nb[ni++] = '0';
+        else { char t[8]; int ti = 0; int v = count; while(v){t[ti++]='0'+v%10;v/=10;} while(ti)nb[ni++]=t[--ti]; }
+        nb[ni] = '\0';
+        serial_puts(nb);
+    }
+    serial_puts(" blocks)\n");
+    return 0;
+
+print_addr:
+    {
+        uint32_t addr = (uint32_t)block;
+        char hx[9];
+        for (int k = 7; k >= 0; k--) {
+            int n = (addr >> (k * 4)) & 0xF;
+            hx[7-k] = n < 10 ? '0' + n : 'A' + n - 10;
+        }
+        hx[8] = '\0';
+        serial_puts(hx);
+    }
+    serial_puts("\n");
+    return -1;
 }

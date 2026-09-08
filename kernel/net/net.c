@@ -61,12 +61,22 @@ void net_set_ip(uint32_t ip, uint32_t netmask, uint32_t gateway)
     serial_puts("\n");
 }
 
+static volatile int net_poll_active = 0;
+
 void net_poll(void)
 {
+    /* Re-entrancy guard: tcp_receive sends ACKs which call ip_send,
+     * which may call net_poll again for ARP resolution. Prevent
+     * recursive calls from corrupting the shared rx_buffer. */
+    if (net_poll_active) return;
+    net_poll_active = 1;
+
     int len;
     int count = 0;
     while ((len = default_netif.receive(rx_buffer, sizeof(rx_buffer))) > 0 && count < 16) {
         eth_receive(rx_buffer, len);
         count++;
     }
+
+    net_poll_active = 0;
 }

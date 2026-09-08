@@ -6,13 +6,8 @@
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        /* No args: read from stdin and echo */
-        char buf[256];
-        int n;
-        while ((n = read(STDIN_FILENO, buf, sizeof(buf))) > 0) {
-            write(STDOUT_FILENO, buf, n);
-        }
-        return 0;
+        printf("Usage: cat <file>...\n");
+        return 1;
     }
 
     for (int i = 1; i < argc; i++) {

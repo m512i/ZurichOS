@@ -49,8 +49,11 @@ typedef struct process {
     uint32_t saved_cs, saved_ds, saved_es, saved_fs, saved_gs, saved_ss;
     uint32_t page_directory;
     uint32_t waiting_for_pid;
-    
+
+    struct task *ktask;      /* scheduler task acting as this process (ring-3) */
+
     fd_entry_t fd_table[MAX_FDS_PER_PROC];
+    char cwd[256];
 } process_t;
 
 void process_init(void);

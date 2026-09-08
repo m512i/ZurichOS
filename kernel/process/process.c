@@ -63,6 +63,7 @@ void process_init(void)
     process_table[0].priority = 0;
     init_process_fd_table(&process_table[0]);
     init_process_signals(&process_table[0]);
+    strcpy(process_table[0].cwd, "/");
     
     process_table[1].pid = 1;
     process_table[1].ppid = 0;
@@ -74,6 +75,7 @@ void process_init(void)
     process_table[1].priority = 1;
     init_process_fd_table(&process_table[1]);
     init_process_signals(&process_table[1]);
+    strcpy(process_table[1].cwd, "/");
     
     next_pid = 2;
     current_pid = 1;
@@ -137,8 +139,19 @@ uint32_t process_create(const char *name, uint32_t ppid)
     process_table[slot].priority = 10;
     process_table[slot].exit_code = 0;
     process_table[slot].waiting_for_pid = 0;
+    process_table[slot].ktask = NULL;
     init_process_fd_table(&process_table[slot]);
     init_process_signals(&process_table[slot]);
+    /* Inherit CWD from parent */
+    {
+        process_t *parent = process_get(ppid);
+        if (parent) {
+            strncpy(process_table[slot].cwd, parent->cwd, 255);
+            process_table[slot].cwd[255] = '\0';
+        } else {
+            strcpy(process_table[slot].cwd, "/");
+        }
+    }
     
     return process_table[slot].pid;
 }

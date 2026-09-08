@@ -62,7 +62,9 @@ LDFLAGS := -T config/linker.ld \
 
 LIBS := -lgcc
 
-BOOT_ASM_SRC := $(wildcard $(BOOT_DIR)/*.asm)
+# iso_boot.asm is assembled as a flat binary (not an ELF32 object), so it is
+# excluded from the multiboot/boot-object glob.
+BOOT_ASM_SRC := $(filter-out $(BOOT_DIR)/iso_boot.asm,$(wildcard $(BOOT_DIR)/*.asm))
 KERNEL_C_SRC := $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/arch/x86/*.c) \
                 $(wildcard $(KERNEL_DIR)/drivers/*/*.c) \
@@ -84,6 +86,7 @@ KERNEL_C_SRC := $(wildcard $(KERNEL_DIR)/*.c) \
                 $(wildcard $(KERNEL_DIR)/core/*.c) \
                 $(wildcard $(KERNEL_DIR)/security/*.c) \
                 $(wildcard $(KERNEL_DIR)/gui/*.c) \
+                $(wildcard $(KERNEL_DIR)/browser/*.c) \
                 $(wildcard $(KERNEL_DIR)/kernel/*.c)
 KERNEL_ASM_SRC := $(wildcard $(KERNEL_DIR)/arch/x86/*.asm) \
                   $(wildcard $(KERNEL_DIR)/sched/*.asm) \
@@ -103,8 +106,9 @@ USER_UTILS := hello counter fibonacci primes banner memtest filetest isolate cto
 USER_SERVICES :=
 USER_INIT := init
 USER_SHELL := shell
-USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc
+USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc pwd mkdir rm rmdir stat touch demo2w
 USER_DESKTOP := desktop
+USER_DOOM := doom
 
 USER_UTILS_ELF := $(patsubst %,usermode/test/%.elf,$(USER_UTILS))
 USER_SERVICES_ELF := $(patsubst %,usermode/services/%.elf,$(USER_SERVICES))
@@ -112,14 +116,51 @@ USER_INIT_ELF := $(patsubst %,usermode/init/%.elf,$(USER_INIT))
 USER_SHELL_ELF := $(patsubst %,usermode/shell/%.elf,$(USER_SHELL))
 USER_BIN_ELF := $(patsubst %,usermode/bin/%.elf,$(USER_BIN))
 USER_DESKTOP_ELF := $(patsubst %,usermode/desktop/%.elf,$(USER_DESKTOP))
+USER_DOOM_ELF := usermode/bin/doom.elf
 
-USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF) $(USER_BIN_ELF) $(USER_DESKTOP_ELF)
+USER_ELFS := $(USER_UTILS_ELF) $(USER_SERVICES_ELF) $(USER_INIT_ELF) $(USER_SHELL_ELF) $(USER_BIN_ELF) $(USER_DESKTOP_ELF) $(USER_DOOM_ELF)
 
 ULIBC_CFLAGS := -m32 -ffreestanding -nostdlib -fno-stack-protector -fno-builtin -Wall -Wextra
-ULIBC_SRC := usermode/lib/libc/stdio.c usermode/lib/libc/string.c usermode/lib/libc/stdlib.c usermode/lib/libc/unistd.c
+ULIBC_SRC := usermode/lib/libc/stdio.c usermode/lib/libc/stdio_file.c usermode/lib/libc/string.c usermode/lib/libc/stdlib.c usermode/lib/libc/ctype.c usermode/lib/libc/math.c usermode/lib/libc/unistd.c
 ULIBC_OBJ := $(patsubst %.c,$(BUILD_DIR)/%.o,$(ULIBC_SRC))
 ULIBC_LIB := $(BUILD_DIR)/usermode/lib/libulibc.a
 UCRT0_OBJ := $(BUILD_DIR)/usermode/crt/crt0.o
+LIBGCC := $(shell $(CC) -print-libgcc-file-name)
+
+DOOM_DIR := disks/games/doomgeneric/doomgeneric
+DOOM_CFLAGS := -m32 -ffreestanding -nostdlib -fno-stack-protector -fno-builtin \
+               -Wall -Wextra -g -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE \
+               -Iusermode/lib/libc -I$(DOOM_DIR)
+DOOM_SRC := $(DOOM_DIR)/dummy.c $(DOOM_DIR)/am_map.c $(DOOM_DIR)/doomdef.c \
+            $(DOOM_DIR)/doomstat.c $(DOOM_DIR)/dstrings.c $(DOOM_DIR)/d_event.c \
+            $(DOOM_DIR)/d_items.c $(DOOM_DIR)/d_iwad.c $(DOOM_DIR)/d_loop.c \
+            $(DOOM_DIR)/d_main.c $(DOOM_DIR)/d_mode.c $(DOOM_DIR)/d_net.c \
+            $(DOOM_DIR)/f_finale.c $(DOOM_DIR)/f_wipe.c $(DOOM_DIR)/g_game.c \
+            $(DOOM_DIR)/hu_lib.c $(DOOM_DIR)/hu_stuff.c $(DOOM_DIR)/info.c \
+            $(DOOM_DIR)/i_cdmus.c $(DOOM_DIR)/i_endoom.c $(DOOM_DIR)/i_joystick.c \
+            $(DOOM_DIR)/i_scale.c $(DOOM_DIR)/i_sound.c $(DOOM_DIR)/i_system.c \
+            $(DOOM_DIR)/i_timer.c $(DOOM_DIR)/memio.c $(DOOM_DIR)/m_argv.c \
+            $(DOOM_DIR)/m_bbox.c $(DOOM_DIR)/m_cheat.c $(DOOM_DIR)/m_config.c \
+            $(DOOM_DIR)/m_controls.c $(DOOM_DIR)/m_fixed.c $(DOOM_DIR)/m_menu.c \
+            $(DOOM_DIR)/m_misc.c $(DOOM_DIR)/m_random.c $(DOOM_DIR)/p_ceilng.c \
+            $(DOOM_DIR)/p_doors.c $(DOOM_DIR)/p_enemy.c $(DOOM_DIR)/p_floor.c \
+            $(DOOM_DIR)/p_inter.c $(DOOM_DIR)/p_lights.c $(DOOM_DIR)/p_map.c \
+            $(DOOM_DIR)/p_maputl.c $(DOOM_DIR)/p_mobj.c $(DOOM_DIR)/p_plats.c \
+            $(DOOM_DIR)/p_pspr.c $(DOOM_DIR)/p_saveg.c $(DOOM_DIR)/p_setup.c \
+            $(DOOM_DIR)/p_sight.c $(DOOM_DIR)/p_spec.c $(DOOM_DIR)/p_switch.c \
+            $(DOOM_DIR)/p_telept.c $(DOOM_DIR)/p_tick.c $(DOOM_DIR)/p_user.c \
+            $(DOOM_DIR)/r_bsp.c $(DOOM_DIR)/r_data.c $(DOOM_DIR)/r_draw.c \
+            $(DOOM_DIR)/r_main.c $(DOOM_DIR)/r_plane.c $(DOOM_DIR)/r_segs.c \
+            $(DOOM_DIR)/r_sky.c $(DOOM_DIR)/r_things.c $(DOOM_DIR)/sha1.c \
+            $(DOOM_DIR)/sounds.c $(DOOM_DIR)/statdump.c $(DOOM_DIR)/st_lib.c \
+            $(DOOM_DIR)/st_stuff.c $(DOOM_DIR)/s_sound.c $(DOOM_DIR)/tables.c \
+            $(DOOM_DIR)/v_video.c $(DOOM_DIR)/wi_stuff.c $(DOOM_DIR)/w_checksum.c \
+            $(DOOM_DIR)/w_file.c $(DOOM_DIR)/w_main.c $(DOOM_DIR)/w_wad.c \
+            $(DOOM_DIR)/z_zone.c $(DOOM_DIR)/w_file_stdc.c $(DOOM_DIR)/i_input.c \
+            $(DOOM_DIR)/i_video.c $(DOOM_DIR)/doomgeneric.c
+DOOM_OBJ := $(patsubst $(DOOM_DIR)/%.c,$(BUILD_DIR)/doom/%.o,$(DOOM_SRC))
+DOOM_PORT_SRC := usermode/bin/doomgeneric_zurichos.c
+DOOM_PORT_OBJ := $(BUILD_DIR)/usermode/bin/doomgeneric_zurichos.o
 
 .PHONY: all clean run debug iso dirs toolchain-check user-progs copy-progs
 
@@ -146,7 +187,7 @@ $(ULIBC_LIB): $(ULIBC_OBJ)
 usermode/bin/%.elf: usermode/bin/%.c $(UCRT0_OBJ) $(ULIBC_LIB)
 	@echo "BIN $<"
 	@$(CC) $(ULIBC_CFLAGS) -c -o $(BUILD_DIR)/usermode/bin/$*.o $<
-	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/bin/$*.o $(ULIBC_LIB)
+	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/bin/$*.o $(ULIBC_LIB) $(LIBGCC)
 
 usermode/test/%.elf: usermode/test/%.c
 	@echo "CC $<"
@@ -168,7 +209,21 @@ usermode/desktop/%.elf: usermode/desktop/%.c $(UCRT0_OBJ) $(ULIBC_LIB)
 	@echo "DESKTOP $<"
 	@mkdir -p $(BUILD_DIR)/usermode/desktop
 	@$(CC) $(ULIBC_CFLAGS) -c -o $(BUILD_DIR)/usermode/desktop/$*.o $<
-	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/desktop/$*.o $(ULIBC_LIB)
+	@$(LD) -m elf_i386 -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(BUILD_DIR)/usermode/desktop/$*.o $(ULIBC_LIB) $(LIBGCC)
+
+$(BUILD_DIR)/doom/%.o: $(DOOM_DIR)/%.c
+	@mkdir -p $(BUILD_DIR)/doom
+	@echo "DOOM $<"
+	@$(CC) $(DOOM_CFLAGS) -c -o $@ $<
+
+$(DOOM_PORT_OBJ): $(DOOM_PORT_SRC) $(DOOM_DIR)/doomgeneric.h $(DOOM_DIR)/doomkeys.h $(DOOM_DIR)/i_system.h
+	@mkdir -p $(BUILD_DIR)/usermode/bin
+	@echo "DOOMPORT $<"
+	@$(CC) $(DOOM_CFLAGS) -c -o $@ $<
+
+usermode/bin/doom.elf: $(UCRT0_OBJ) $(DOOM_OBJ) $(DOOM_PORT_OBJ) $(ULIBC_LIB)
+	@echo "DOOMLD $@"
+	@$(CC) -m32 -nostdlib -static -fno-pic -T usermode/link.ld -o $@ $(UCRT0_OBJ) $(DOOM_OBJ) $(DOOM_PORT_OBJ) $(ULIBC_LIB) -lgcc
 
 usermode/test/%.elf: usermode/test/%.cpp
 	@echo "CXX $<"
@@ -184,6 +239,10 @@ copy-progs: $(USER_ELFS)
 		mmd -D s -i disks/fat32disk.img ::usr/bin ::usr/sbin ::usr/lib ::usr/share 2>/dev/null || true; \
 		mmd -D s -i disks/fat32disk.img ::usr/share/doc ::usr/share/man ::lib/modules 2>/dev/null || true; \
 		mmd -D s -i disks/fat32disk.img ::MUSIC 2>/dev/null || true; \
+		mmd -D s -i disks/fat32disk.img ::games 2>/dev/null || true; \
+		mcopy -D o -i disks/fat32disk.img $(USER_DOOM_ELF) ::bin/doom; \
+		mcopy -D o -i disks/fat32disk.img disks/games/doom1.wad ::games/doom1.wad; \
+		echo "Doom installed to ::bin/doom with ::games/doom1.wad"; \
 		if [ -d kernel/music ]; then \
 			for wav in kernel/music/*.wav; do \
 				if [ -f "$$wav" ]; then \
@@ -323,10 +382,10 @@ $(BUILD_DIR)/services/%.o: services/%.c
 	@$(CC) $(CFLAGS) -c -o $@ $<
 
 iso: all
+	@echo "Building boot loader..."
+	@$(NASM) -f bin -o $(BUILD_DIR)/boot/iso_boot.bin $(BOOT_DIR)/iso_boot.asm
 	@echo "Creating ISO..."
-	@cp $(KERNEL_ELF) $(ISO_DIR)/boot/zurichos.elf
-	@cp boot/grub/grub.cfg $(ISO_DIR)/boot/grub/
-	@grub-mkrescue -o $(ISO_FILE) $(ISO_DIR) 2>/dev/null
+	@python scripts/make_iso.py $(KERNEL_ELF) $(BUILD_DIR)/boot/iso_boot.bin $(ISO_FILE)
 	@echo "ISO created: $(ISO_FILE)"
 
 DISK_IMAGES := $(wildcard disks/*.img)
@@ -351,6 +410,7 @@ run: all
 run-iso: iso
 	@echo "Attaching disks: $(DISK_IMAGES)"
 	qemu-system-i386 -cdrom $(ISO_FILE) \
+		-boot order=dc \
 		-serial stdio \
 		-m 256M \
 		-no-shutdown \

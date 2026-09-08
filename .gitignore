@@ -27,7 +27,7 @@ disks/fat32disk.img
 *.log
 #core
 #CHECKLIST.md
-OS_Development_Roadmap.pdf
 CHECKLIST.md
 CHECKLIST_V2.md
 CHECKLIST_V3.md
+ROADMAP.md

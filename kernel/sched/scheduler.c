@@ -291,6 +291,11 @@ task_t *task_current(void)
     return current_task;
 }
 
+void task_set_current(task_t *task)
+{
+    current_task = task;
+}
+
 void schedule(void)
 {
     if (!scheduler_enabled || scheduler_lock) {
@@ -344,7 +349,13 @@ void scheduler_tick(void)
     }
     
     current_task->cpu_time++;
-    
+
+    /* Ring-3 process tasks are never scheduled by the queue scheduler. They
+     * are preempted directly by the timer ISR (user process path) which parks
+     * them and hands the CPU to the kernel driver loop. */
+    if (current_task->is_user) {
+        return;
+    }
     
     smp_scheduler_tick();
     
@@ -599,4 +610,48 @@ void scheduler_work_steal(void)
         
         percpu_queue_add(my_cpu, task);
     }
+}
+
+/* Allocate a scheduler task that represents a ring-3 process. It is never
+ * queued: it becomes the current task while the process runs, and is parked
+ * and resumed via its own kernel-stack epilogue frame. */
+task_t *task_alloc_user_slot(const char *name, uint32_t pid)
+{
+    task_t *task = alloc_task_slot();
+    if (!task) {
+        serial_puts("[SCHED] No free task slots for user process\n");
+        return NULL;
+    }
+    task->tid = __sync_fetch_and_add(&next_tid, 1);
+    task->pid = pid;
+    strncpy(task->name, name, 31);
+    task->name[31] = '\0';
+    task->state = TASK_STATE_RUNNING;
+    task->priority = 10;
+    task->base_priority = 10;
+    task->inherited_priority = 0;
+    task->waiting_on = NULL;
+    task->kernel_stack = NULL;
+    task->kernel_stack_size = 0;
+    task->esp = 0;
+    task->page_directory = NULL;
+    task->cpu_time = 0;
+    task->wake_time = 0;
+    task->cpu_affinity = CPU_AFFINITY_NONE;
+    task->last_cpu = smp_get_cpu_id();
+    task->stack_canary = __stack_chk_guard ^ task->tid;
+    task->is_user = 1;
+    task->next = NULL;
+    return task;
+}
+
+void task_free_user_slot(task_t *task)
+{
+    if (!task) return;
+    task->state = TASK_STATE_UNUSED;
+}
+
+task_t *task_primary(void)
+{
+    return &tasks[0];
 }

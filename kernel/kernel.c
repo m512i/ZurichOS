@@ -351,6 +351,57 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
             ramfs_create_dir(disks_dir, "hdb");
         }
         
+        /* Create /docs with browser test pages */
+        vfs_node_t *docs_dir = ramfs_create_dir(ramfs_root, "docs");
+        if (docs_dir) {
+            static const char index_html[] =
+                "<!DOCTYPE html>\n"
+                "<html><head><title>ZurichOS Home</title></head>\n"
+                "<body>\n"
+                "<h1>Welcome to ZurichOS Browser</h1>\n"
+                "<p>This is a <b>minimal web browser</b> running inside ZurichOS.</p>\n"
+                "<h2>Features</h2>\n"
+                "<ul>\n"
+                "<li>HTML parsing with <a href=\"file:///docs/tags.html\">tag support</a></li>\n"
+                "<li>Default CSS styling per tag</li>\n"
+                "<li>Inline <code>style=\"\"</code> attributes</li>\n"
+                "<li>Clickable links with navigation history</li>\n"
+                "<li>Scrolling, address bar, back/forward</li>\n"
+                "</ul>\n"
+                "<h2>Try It</h2>\n"
+                "<p>Click the link above or type a <code>file:///</code> URL in the address bar.</p>\n"
+                "<hr>\n"
+                "<p style=\"color:#888\">ZurichOS 0.2.0 &mdash; Built from scratch in C</p>\n"
+                "</body></html>\n";
+            vfs_node_t *idx = ramfs_create_file(docs_dir, "index.html");
+            if (idx) ramfs_write_file(idx, index_html, sizeof(index_html) - 1);
+
+            static const char tags_html[] =
+                "<!DOCTYPE html>\n"
+                "<html><head><title>Tag Test</title></head>\n"
+                "<body>\n"
+                "<h1>Heading 1</h1>\n"
+                "<h2>Heading 2</h2>\n"
+                "<h3>Heading 3</h3>\n"
+                "<p>Normal paragraph with <b>bold</b>, <i>italic</i>, and <u>underlined</u> text.</p>\n"
+                "<p>A link: <a href=\"file:///docs/index.html\">Back to Home</a></p>\n"
+                "<blockquote>This is a blockquote. It should be indented.</blockquote>\n"
+                "<pre>Preformatted text\n"
+                "  preserves   spacing</pre>\n"
+                "<h3>Ordered List</h3>\n"
+                "<ol><li>First item</li><li>Second item</li><li>Third item</li></ol>\n"
+                "<h3>Unordered List</h3>\n"
+                "<ul><li>Alpha</li><li>Beta</li><li>Gamma</li></ul>\n"
+                "<hr>\n"
+                "<p style=\"color:red\">Red text</p>\n"
+                "<p style=\"color:green\">Green text</p>\n"
+                "<p style=\"color:blue\">Blue text</p>\n"
+                "<p style=\"color:#ff8800\">Orange text via hex color</p>\n"
+                "</body></html>\n";
+            vfs_node_t *tags = ramfs_create_file(docs_dir, "tags.html");
+            if (tags) ramfs_write_file(tags, tags_html, sizeof(tags_html) - 1);
+        }
+
         devfs_init(ramfs_root);
         procfs_init(ramfs_root);
         
@@ -509,8 +560,8 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     vga_clear();
     
     serial_puts("[KERNEL] Allocating shell stack\n");
-    uint32_t shell_stack_base = (uint32_t)kmalloc(16384);
-    uint32_t shell_stack_top = shell_stack_base + 16384;
+    uint32_t shell_stack_base = (uint32_t)kmalloc(65536);
+    uint32_t shell_stack_top = shell_stack_base + 65536;
     serial_puts("[KERNEL] Setting shell stack\n");
     syscall_set_shell_stack(shell_stack_base, shell_stack_top);
     

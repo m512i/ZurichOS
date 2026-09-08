@@ -25,9 +25,9 @@ typedef struct {
     const char *label;
     int action;
     int active;
-    
+
     uint32_t glyph_color;
-    char glyph_char;   
+    char glyph_char;
 } desktop_icon_t;
 
 static desktop_icon_t icons[MAX_ICONS];
@@ -65,24 +65,30 @@ void gui_icons_init(void)
              FB_RGB(200, 200, 200), 'F');
     y += ICON_SPACING_Y;
 
+    add_icon(x, y, "Browser", ACT_BROWSER,
+             FB_RGB(100, 160, 220), 'W');
+    y += ICON_SPACING_Y;
+
     add_icon(x, y, "System Mon", ACT_SYSMON,
              FB_RGB(180, 180, 180), 'S');
     y += ICON_SPACING_Y;
 
     add_icon(x, y, "About", ACT_ABOUT,
              FB_RGB(160, 160, 160), '?');
+    y += ICON_SPACING_Y;
+
+    add_icon(x, y, "Doom", ACT_DOOM,
+             FB_RGB(200, 80, 60), 'D');
 }
 
 static void draw_icon_glyph(int x, int y, int w, int h,
                              uint32_t color, char ch)
 {
-    /* Inner area with subtle inset */
     int ix = x + 10, iy = y + 8;
     int iw = w - 20, ih = h - 16;
     fb_fill_rect(ix, iy, iw, ih, FB_RGB(20, 20, 20));
     fb_draw_rect(ix, iy, iw, ih, FB_RGB(50, 50, 50));
 
-    /* Centered glyph character */
     int cx = x + (w - 8) / 2;
     int cy = y + (h - 16) / 2;
     fb_draw_char(cx, cy, ch, color, FB_RGB(20, 20, 20));
@@ -98,20 +104,16 @@ void gui_icons_draw(void)
         uint32_t bg = sel ? ICON_SEL_BG : ICON_BG;
         uint32_t border = sel ? ICON_SEL_BORDER : ICON_BORDER;
 
-        /* Icon background with subtle border */
         fb_fill_rect(ic->x, ic->y, ICON_SIZE, ICON_SIZE, bg);
         fb_draw_rect(ic->x, ic->y, ICON_SIZE, ICON_SIZE, border);
 
-        /* Selection indicator - bottom accent line */
         if (sel) {
             fb_draw_hline(ic->x + 4, ic->y + ICON_SIZE - 2, ICON_SIZE - 8, FB_RGB(255, 255, 255));
         }
 
-        /* Glyph */
         draw_icon_glyph(ic->x, ic->y, ICON_SIZE, ICON_SIZE,
                         ic->glyph_color, ic->glyph_char);
 
-        /* Centered label below icon */
         int label_len = strlen(ic->label);
         int label_px = label_len * 8;
         int lx = ic->x + (ICON_SIZE - label_px) / 2;
@@ -138,7 +140,7 @@ int gui_icons_mouse(int type, int mx, int my, int btn)
         int hit = icon_hit_test(mx, my);
         if (hit >= 0) {
             if (hit == selected_icon && !icon_was_dragged) {
-                
+
                 selected_icon = -1;
                 gui_icon_activate(icons[hit].action);
                 gui_needs_redraw = 1;
@@ -152,7 +154,7 @@ int gui_icons_mouse(int type, int mx, int my, int btn)
             gui_needs_redraw = 1;
             return 1;
         }
-        
+
         if (selected_icon >= 0) {
             selected_icon = -1;
             gui_needs_redraw = 1;
@@ -164,7 +166,7 @@ int gui_icons_mouse(int type, int mx, int my, int btn)
         icons[dragging_icon].x = mx - drag_ox;
         icons[dragging_icon].y = my - drag_oy;
         icon_was_dragged = 1;
-        
+
         if (icons[dragging_icon].x < 0) icons[dragging_icon].x = 0;
         if (icons[dragging_icon].y < 0) icons[dragging_icon].y = 0;
         if (icons[dragging_icon].x + ICON_SIZE > gui_screen_w)

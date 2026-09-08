@@ -114,9 +114,10 @@ int dns_resolve(const char *hostname, uint32_t *ip)
     serial_puts(hostname);
     serial_puts("\n");
     
-    for (int i = 0; i < 2000000 && !dns_result_ready; i++) {
-        extern void net_poll(void);
+    extern void net_poll(void);
+    for (int i = 0; i < 5000000 && !dns_result_ready; i++) {
         net_poll();
+        for (volatile int d = 0; d < 100; d++);
     }
     
     if (dns_result_ready && dns_result_ip != 0) {

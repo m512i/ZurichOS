@@ -9,12 +9,14 @@
 #include <drivers/serial.h>
 #include <string.h>
 
+static uint8_t eth_tx_buf[ETH_FRAME_LEN];
+
 void eth_send(const uint8_t *dest, uint16_t type, const void *data, uint16_t len)
 {
     netif_t *netif = net_get_default();
     if (!netif) return;
     
-    uint8_t frame[ETH_FRAME_LEN];
+    uint8_t *frame = eth_tx_buf;
     eth_header_t *hdr = (eth_header_t *)frame;
     
     memcpy(hdr->dest, dest, ETH_ALEN);

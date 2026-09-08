@@ -16,6 +16,29 @@
 #include <mm/heap.h>
 #include <string.h>
 
+static int gui_console_active = 0;
+
+static void gui_restore_console_mode(void)
+{
+    extern void shell_input(char c);
+    extern void shell_mouse_handler(mouse_event_t *event);
+    extern void shell_reset_cwd(void);
+    shell_reset_cwd();
+    keyboard_set_callback(shell_input);
+    mouse_set_event_callback(shell_mouse_handler);
+    mouse_restore_vram_hooks();
+    fb_console_clear();
+    fb_swap_buffers();
+    gui_console_active = 0;
+}
+
+void syscall_gui_reset_console(void)
+{
+    if (!gui_console_active) return;
+    gui_restore_console_mode();
+    serial_puts("[GUI-SYSCALL] Console restored on process exit\n");
+}
+
 
 int32_t sys_gui_getinfo(uint32_t buf, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
 {
@@ -68,6 +91,39 @@ int32_t sys_gui_flip(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3,
 {
     (void)arg0; (void)arg1; (void)arg2; (void)arg3; (void)arg4;
     fb_swap_buffers();
+    return 0;
+}
+
+
+int32_t sys_gui_blit(uint32_t src, uint32_t sw, uint32_t sh, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg3; (void)arg4;
+
+    if (sw == 0 || sh == 0) return -22;
+    if (sw > 4096 || sh > 4096) return -22;
+    if (!validate_user_ptr(src, sw * sh * 4)) return -14;
+
+    framebuffer_t *fb = fb_get_info();
+    if (!fb || !fb->back_buffer) return -1;
+
+    uint32_t ppx = fb->pitch >> 2;
+    uint32_t *dst = fb->back_buffer;
+
+    if ((int)sw == (int)fb->width && (int)sh == (int)fb->height) {
+        for (uint32_t y = 0; y < sh; y++) {
+            memcpy(&dst[y * ppx], (const void *)(src + y * sw * 4), sw * 4);
+        }
+        return 0;
+    }
+
+    for (uint32_t y = 0; y < fb->height; y++) {
+        uint32_t sy = (y * sh) / fb->height;
+        const uint32_t *srow = (const uint32_t *)((const uint8_t *)src + sy * sw * 4);
+        for (uint32_t x = 0; x < fb->width; x++) {
+            uint32_t sx = (x * sw) / fb->width;
+            dst[y * ppx + x] = srow[sx];
+        }
+    }
     return 0;
 }
 
@@ -161,9 +217,9 @@ int32_t sys_gui_wallpaper(uint32_t path, uint32_t arg1, uint32_t arg2, uint32_t 
 int32_t sys_gui_yield(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
 {
     (void)arg0; (void)arg1; (void)arg2; (void)arg3; (void)arg4;
-    
+
     for (volatile int i = 0; i < 8000; i++) {
-        
+
         if (keyboard_has_event() || mouse_has_event())
             return 0;
     }
@@ -177,23 +233,16 @@ int32_t sys_gui_setmode(uint32_t mode, uint32_t arg1, uint32_t arg2, uint32_t ar
     (void)arg1; (void)arg2; (void)arg3; (void)arg4;
 
     if (mode) {
-        
+
         keyboard_set_callback(NULL);
         mouse_set_event_callback(NULL);
         fb_set_vram_hooks(NULL, NULL);
         fb_console_clear();
+        gui_console_active = 1;
         serial_puts("[GUI-SYSCALL] Entered GUI mode\n");
     } else {
-        
-        extern void shell_input(char c);
-        extern void shell_mouse_handler(mouse_event_t *event);
-        extern void shell_reset_cwd(void);
-        shell_reset_cwd();
-        keyboard_set_callback(shell_input);
-        mouse_set_event_callback(shell_mouse_handler);
-        mouse_restore_vram_hooks();
-        fb_console_clear();
-        fb_swap_buffers();
+
+        gui_restore_console_mode();
         serial_puts("[GUI-SYSCALL] Exited GUI mode\n");
     }
     return 0;
@@ -274,6 +323,7 @@ int32_t sys_gui_wm_init(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t ar
         gui_wallpaper_generate();
 
     gui_running = 1;
+    gui_console_active = 1;
     gui_terminal_create(80, 40, 0, 0);
 
     gui_notify("Welcome", "ZurichDE is ready (Ring 3)");
@@ -289,7 +339,7 @@ int32_t sys_gui_wm_redraw(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t 
     gui_redraw_all();
     fb_swap_buffers();
 
-    
+
     {
         mouse_state_t *ms = mouse_get_state();
         framebuffer_t *fb = fb_get_info();
@@ -313,46 +363,10 @@ int32_t sys_gui_wm_event(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t a
 {
     (void)arg0; (void)arg1; (void)arg2; (void)arg3; (void)arg4;
 
-    int had_events = 0;
-
-    key_event_t kev;
-    while (keyboard_get_event(&kev)) {
-        gui_handle_key(&kev);
-        had_events = 1;
-    }
-
-    mouse_event_t mev;
-    while (mouse_get_event(&mev)) {
-        gui_handle_mouse(&mev);
-        had_events = 1;
-    }
-
-    wav_tick();
-    gui_notify_tick();
-    gui_anim_tick();
-
-    static int clock_ctr = 0;
-    clock_ctr++;
-    if (clock_ctr >= 200) {
-        clock_ctr = 0;
-        gui_needs_redraw = 1;
-    }
-
-    
-    int has_anim = 0;
-    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
-        if (gui_windows[i].id != -1 && gui_windows[i].anim_type != ANIM_NONE) {
-            has_anim = 1;
-            break;
-        }
-    }
-
-    int result = 0;
-    if (gui_needs_redraw) result |= 1;
-    if (gui_running)      result |= 2;
-    if (had_events || has_anim) result |= 4;  
-    if (gui_cursor_dirty && !gui_needs_redraw) result |= 8;  
-    return result;
+    /* The kernel compositor drives input routing, ticks, the clock, and the
+     * actual repaint+flip here, so the Ring-3 desktop app stays a passive
+     * event consumer and the desktop stays alive even without it pumping. */
+    return gui_composer_tick();
 }
 
 
@@ -375,6 +389,97 @@ int32_t sys_gui_wm_fini(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t ar
     fb_console_clear();
     fb_swap_buffers();
 
+    gui_console_active = 0;
+    gui_running = 0;
     serial_puts("[GUI-SYSCALL] WM finished\n");
     return 0;
+}
+
+static uint32_t gui_caller_pid(void)
+{
+    process_t *proc = process_current();
+    return proc ? (uint32_t)proc->pid : 0;
+}
+
+
+/* Single call that both drives the WM (input routing, animations, clock,
+ * notifications, redraw + flip) and returns a status bitmask, so a Ring-3
+ * program (e.g. Doom) can keep the whole desktop alive from its own loop.
+ * Now delegated to the shared kernel compositor. */
+int32_t sys_gui_wm_pump(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg0; (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+    return gui_composer_tick();
+}
+
+int32_t sys_gui_win_create(uint32_t title, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+    if (!validate_user_string(title, 256)) return -14;
+    return gui_win_create(gui_caller_pid(), (const char *)title,
+                          (int)x, (int)y, (int)w, (int)h);
+}
+
+int32_t sys_gui_win_blit(uint32_t win, uint32_t src, uint32_t sw, uint32_t sh, uint32_t arg4)
+{
+    (void)arg4;
+    if (sw > 1024 || sh > 768) return -22;
+    if (!validate_user_ptr(src, sw * sh * 4)) return -14;
+    return gui_win_blit(gui_caller_pid(), (int)win, (const uint8_t *)src,
+                        (int)sw, (int)sh);
+}
+
+int32_t sys_gui_win_event(uint32_t win, uint32_t buf, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg2; (void)arg3; (void)arg4;
+    if (!validate_user_ptr(buf, 20)) return -14;
+
+    gui_app_event_t ev;
+    int r = gui_win_get_event(gui_caller_pid(), (int)win, &ev);
+    if (r <= 0) return r;
+
+    int32_t *out = (int32_t *)buf;
+    out[0] = ev.type;
+    out[1] = ev.a;
+    out[2] = ev.b;
+    out[3] = ev.c;
+    out[4] = ev.d;
+    return r;
+}
+
+int32_t sys_gui_win_close(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+    gui_win_destroy(gui_caller_pid(), (int)win);
+    return 0;
+}
+
+int32_t sys_gui_win_set_title(uint32_t win, uint32_t title, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg2; (void)arg3; (void)arg4;
+    if (!validate_user_string(title, 256)) return -14;
+    return gui_win_set_title(gui_caller_pid(), (int)win, (const char *)title);
+}
+
+int32_t sys_gui_win_focus(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+    return gui_win_focus(gui_caller_pid(), (int)win);
+}
+
+
+int syscall_gui_is_wm_active(void)
+{
+    return (gui_running != 0) ? 1 : 0;
+}
+
+
+/* No-return helper: re-enters the (kernel-side) desktop loop, then hands
+ * the CPU to the shell once the user logs out. Called from sys_exit when
+ * the window manager is running, so quitting a GUI program leaves the
+ * desktop up instead of dumping back to the console. */
+void gui_resume_shell(void)
+{
+    extern void shell_run(void);
+    gui_run();
+    shell_run();
 }

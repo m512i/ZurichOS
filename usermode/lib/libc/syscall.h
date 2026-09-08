@@ -31,6 +31,28 @@
 #define SYS_MUNMAP      25
 #define SYS_MPROTECT    26
 #define SYS_BRK         27
+#define SYS_GETDENTS    28
+#define SYS_CHDIR       29
+#define SYS_GETCWD      30
+#define SYS_MKDIR       31
+#define SYS_RMDIR       32
+#define SYS_UNLINK      33
+
+#define SYS_GUI_GETINFO 100
+#define SYS_GUI_BLIT_WP 101
+#define SYS_GUI_FLIP    102
+#define SYS_GUI_KEY_EVT 105
+#define SYS_GUI_SETMODE 109
+#define SYS_GUI_BLIT    120
+#define SYS_GET_TICKS   121
+#define SYS_SLEEP       122
+#define SYS_GUI_WM_PUMP       127
+#define SYS_GUI_WIN_CREATE    128
+#define SYS_GUI_WIN_BLIT      129
+#define SYS_GUI_WIN_EVENT     130
+#define SYS_GUI_WIN_CLOSE     131
+#define SYS_GUI_WIN_SET_TITLE 132
+#define SYS_GUI_WIN_FOCUS     133
 
 static inline int _syscall0(int num)
 {
@@ -57,6 +79,15 @@ static inline int _syscall3(int num, int a1, int a2, int a3)
 {
     int ret;
     __asm__ volatile("int $0x80" : "=a"(ret) : "a"(num), "b"(a1), "c"(a2), "d"(a3) : "memory");
+    return ret;
+}
+
+static inline int _syscall5(int num, int a1, int a2, int a3, int a4, int a5)
+{
+    int ret;
+    __asm__ volatile("int $0x80" : "=a"(ret)
+                     : "a"(num), "b"(a1), "c"(a2), "d"(a3), "S"(a4), "D"(a5)
+                     : "memory");
     return ret;
 }
 

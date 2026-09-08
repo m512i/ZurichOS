@@ -31,41 +31,25 @@ int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
 
-    
+
     _sc0(SYS_GUI_WM_INIT);
 
-    
+
     _sc0(SYS_GUI_WM_REDRAW);
 
-    
+
     for (;;) {
-        
         int status = _sc0(SYS_GUI_WM_EVENT);
 
-        int needs_redraw  = (status & 1);
-        int running       = (status & 2);
-        int had_events    = (status & 4);
-        int cursor_only   = (status & 8);
+        if (!(status & 2)) break;
 
-        if (!running) break;
-
-        if (needs_redraw) {
-            _sc0(SYS_GUI_WM_REDRAW);
-        } else if (cursor_only) {
-            
-            _sc0(SYS_GUI_WM_CURSOR);
-        }
-
-        
-        if (!had_events && !cursor_only) {
-            _sc0(SYS_GUI_YIELD);
-        }
+        _sc0(SYS_GUI_YIELD);
     }
 
-    
+
     _sc0(SYS_GUI_WM_FINI);
 
-    
+
     int ret;
     __asm__ volatile("int $0x80" : "=a"(ret) : "a"(SYS_EXIT), "b"(0) : "memory");
 

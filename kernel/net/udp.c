@@ -8,9 +8,11 @@
 #include <drivers/serial.h>
 #include <string.h>
 
+static uint8_t udp_tx_buf[1500];
+
 int udp_send(uint32_t dest_ip, uint16_t src_port, uint16_t dest_port, const void *data, uint16_t len)
 {
-    uint8_t packet[1500];
+    uint8_t *packet = udp_tx_buf;
     udp_header_t *hdr = (udp_header_t *)packet;
     
     hdr->src_port = htons(src_port);
@@ -18,8 +20,8 @@ int udp_send(uint32_t dest_ip, uint16_t src_port, uint16_t dest_port, const void
     hdr->length = htons(sizeof(udp_header_t) + len);
     hdr->checksum = 0;
     
-    if (len > sizeof(packet) - sizeof(udp_header_t)) {
-        len = sizeof(packet) - sizeof(udp_header_t);
+    if (len > 1500 - sizeof(udp_header_t)) {
+        len = 1500 - sizeof(udp_header_t);
     }
     
     memcpy(packet + sizeof(udp_header_t), data, len);

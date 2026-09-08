@@ -115,6 +115,30 @@ void gui_destroy_window(int id)
     gui_needs_redraw = 1;
 }
 
+void gui_destroy_window_immediate(int id)
+{
+    if (id < 0 || id >= GUI_MAX_WINDOWS || gui_windows[id].id == -1) return;
+
+    gui_window_t *w = &gui_windows[id];
+    if (w->on_destroy) w->on_destroy(w->id);
+    if (w->userdata) { kfree(w->userdata); w->userdata = NULL; }
+    int wid = w->id;
+    w->id = -1; w->flags = 0;
+    w->anim_type = ANIM_NONE;
+    w->on_paint = NULL; w->on_key = NULL; w->on_mouse = NULL; w->on_destroy = NULL;
+    int found = 0;
+    for (int j = 0; j < gui_window_count; j++) {
+        if (gui_window_order[j] == wid) found = 1;
+        if (found && j + 1 < gui_window_count)
+            gui_window_order[j] = gui_window_order[j + 1];
+    }
+    if (found) gui_window_count--;
+    if (gui_focused_id == wid)
+        gui_focused_id = (gui_window_count > 0)
+            ? gui_window_order[gui_window_count - 1] : -1;
+    gui_needs_redraw = 1;
+}
+
 void gui_destroy_all_windows(void)
 {
     /* Immediate destroy — no animation (used during shutdown) */

@@ -12,11 +12,6 @@
 #define NOTIFY_DURATION  10000 
 #define NOTIFY_CLOSE_SIZE 14
 
-#define NOTIFY_BG        FB_RGB(28, 28, 28)
-#define NOTIFY_BORDER    FB_RGB(70, 70, 70)
-#define NOTIFY_TITLE_FG  FB_RGB(255, 255, 255)
-#define NOTIFY_MSG_FG    FB_RGB(190, 190, 190)
-
 typedef struct {
     int active;
     char title[32];
@@ -75,29 +70,21 @@ void gui_notify_draw(void)
     for (int i = 0; i < NOTIFY_MAX; i++) {
         if (!notifications[i].active) continue;
 
-        
-        fb_fill_rect(x + 3, y + 3, NOTIFY_WIDTH, NOTIFY_HEIGHT, FB_RGB(5, 5, 5));
+        gui_soft_shadow(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, GUI_PANEL_RADIUS);
 
-        
-        fb_fill_rect(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, NOTIFY_BG);
-        fb_draw_rect(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, NOTIFY_BORDER);
+        gui_fill_round(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, GUI_PANEL_RADIUS, GUI_SURFACE);
+        gui_draw_round_outline(x, y, NOTIFY_WIDTH, NOTIFY_HEIGHT, GUI_PANEL_RADIUS, GUI_EDGE);
+        gui_fill_round(x + 4, y + 9, 3, NOTIFY_HEIGHT - 18, 1, GUI_ACCENT);
 
-        
-        fb_fill_rect(x + 1, y + 1, 3, NOTIFY_HEIGHT - 2, NOTIFY_BORDER);
-
-        
         int cbx = x + NOTIFY_WIDTH - NOTIFY_CLOSE_SIZE - 4;
         int cby = y + 4;
-        fb_fill_rect(cbx, cby, NOTIFY_CLOSE_SIZE, NOTIFY_CLOSE_SIZE, FB_RGB(60, 60, 60));
-        fb_draw_string(cbx + 3, cby, "x", FB_RGB(200, 200, 200), FB_RGB(60, 60, 60));
+        gui_draw_text_center(cbx, cby, NOTIFY_CLOSE_SIZE, NOTIFY_CLOSE_SIZE,
+                             "x", 12, GUI_TEXT_FAINT, GUI_SURFACE);
 
-        
-        fb_draw_string(x + NOTIFY_PAD + 4, y + 6, notifications[i].title,
-                       NOTIFY_TITLE_FG, NOTIFY_BG);
-
-        
-        fb_draw_string(x + NOTIFY_PAD + 4, y + 24, notifications[i].message,
-                       NOTIFY_MSG_FG, NOTIFY_BG);
+        fb_draw_string(x + NOTIFY_PAD + 6, y + 10,
+                       notifications[i].title, GUI_TEXT, GUI_SURFACE);
+        fb_draw_string(x + NOTIFY_PAD + 6, y + 28,
+                       notifications[i].message, GUI_TEXT_DIM, GUI_SURFACE);
 
         y += NOTIFY_HEIGHT + 6;
     }

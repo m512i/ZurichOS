@@ -1,6 +1,7 @@
 #include "stdlib.h"
 #include "unistd.h"
 #include "string.h"
+#include "stdio.h"
 
 void exit(int status)
 {
@@ -118,6 +119,82 @@ int atoi(const char *str)
 long atol(const char *str)
 {
     return (long)atoi(str);
+}
+
+int abs(int n)
+{
+    return n < 0 ? -n : n;
+}
+
+long labs(long n)
+{
+    return n < 0 ? -n : n;
+}
+
+double atof(const char *str)
+{
+    double result = 0.0;
+    double factor = 1.0;
+    int exp = 0;
+
+    while (*str == ' ' || *str == '\t') str++;
+
+    int neg = 0;
+    if (*str == '-') { neg = 1; str++; }
+    else if (*str == '+') str++;
+
+    while (*str >= '0' && *str <= '9') {
+        result = result * 10.0 + (*str - '0');
+        str++;
+    }
+
+    if (*str == '.') {
+        str++;
+        while (*str >= '0' && *str <= '9') {
+            result = result * 10.0 + (*str - '0');
+            factor *= 10.0;
+            str++;
+        }
+    }
+
+    if (*str == 'e' || *str == 'E') {
+        str++;
+        int eneg = 0;
+        if (*str == '-') { eneg = 1; str++; }
+        else if (*str == '+') str++;
+        while (*str >= '0' && *str <= '9') {
+            exp = exp * 10 + (*str - '0');
+            str++;
+        }
+        if (eneg) exp = -exp;
+    }
+
+    result /= factor;
+
+    while (exp > 0) { result *= 10.0; exp--; }
+    while (exp < 0) { result /= 10.0; exp++; }
+
+    return neg ? -result : result;
+}
+
+char *getenv(const char *name)
+{
+    (void)name;
+    return NULL;
+}
+
+int errno = 0;
+
+int system(const char *command)
+{
+    (void)command;
+    return -1;
+}
+
+void __assert_fail(const char *expr, const char *file, int line)
+{
+    printf("Assertion failed: %s (%s:%d)\n", expr, file, line);
+    _exit(1);
 }
 
 char *itoa(int value, char *str, int base)

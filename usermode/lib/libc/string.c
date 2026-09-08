@@ -1,4 +1,98 @@
 #include "string.h"
+#include "stdlib.h"
+
+static int char_lower(unsigned char c)
+{
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+int strcasecmp(const char *s1, const char *s2)
+{
+    while (*s1 && char_lower((unsigned char)*s1) == char_lower((unsigned char)*s2)) {
+        s1++;
+        s2++;
+    }
+    return char_lower((unsigned char)*s1) - char_lower((unsigned char)*s2);
+}
+
+int strncasecmp(const char *s1, const char *s2, size_t n)
+{
+    while (n && *s1 && char_lower((unsigned char)*s1) == char_lower((unsigned char)*s2)) {
+        s1++;
+        s2++;
+        n--;
+    }
+    if (n == 0) return 0;
+    return char_lower((unsigned char)*s1) - char_lower((unsigned char)*s2);
+}
+
+char *strcasestr(const char *haystack, const char *needle)
+{
+    if (!*needle) return (char *)haystack;
+    for (; *haystack; haystack++) {
+        const char *h = haystack;
+        const char *n = needle;
+        while (*h && *n && char_lower((unsigned char)*h) == char_lower((unsigned char)*n)) {
+            h++;
+            n++;
+        }
+        if (!*n) return (char *)haystack;
+    }
+    return NULL;
+}
+
+char *strdup(const char *s)
+{
+    if (!s) return NULL;
+    size_t len = strlen(s);
+    char *p = (char *)malloc(len + 1);
+    if (!p) return NULL;
+    memcpy(p, s, len + 1);
+    return p;
+}
+
+char *strndup(const char *s, size_t n)
+{
+    if (!s) return NULL;
+    size_t len = 0;
+    while (len < n && s[len]) len++;
+    char *p = (char *)malloc(len + 1);
+    if (!p) return NULL;
+    memcpy(p, s, len);
+    p[len] = '\0';
+    return p;
+}
+
+void *memchr(const void *s, int c, size_t n)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (n--) {
+        if (*p == (unsigned char)c) return (void *)p;
+        p++;
+    }
+    return NULL;
+}
+
+char *strtok(char *str, const char *delim)
+{
+    static char *save = NULL;
+    if (str) save = str;
+    if (!save) return NULL;
+
+    while (*save && strchr(delim, *save)) save++;
+    if (!*save) { save = NULL; return NULL; }
+
+    char *start = save;
+    while (*save && !strchr(delim, *save)) save++;
+    if (*save) {
+        *save = '\0';
+        save++;
+    } else {
+        save = NULL;
+    }
+    return start;
+}
 
 size_t strlen(const char *str)
 {
