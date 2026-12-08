@@ -4,6 +4,7 @@
 
 #include <gui/gui_internal.h>
 #include <gui/gui_cursor.h>
+#include <gui/gui_settings.h>
 #include <drivers/pit.h>
 
 
@@ -16,6 +17,8 @@ int gui_running = 0;
 int gui_needs_redraw = 1;
 int gui_cursor_dirty = 0;
 int gui_hover_close_win = -1;
+int gui_user_dirty_win = -1;
+int gui_taskbar_dirty = 0;
 
 void gui_init(void)
 {
@@ -30,8 +33,18 @@ void gui_init(void)
     gui_window_count = 0;
     gui_focused_id = -1;
     gui_needs_redraw = 1;
+    gui_user_dirty_win = -1;
+    gui_taskbar_dirty = 0;
+    gui_menu_active = MENU_NONE;
+    gui_menu_hover = -1;
+    gui_menu_target_win = -1;
+    gui_menu_target_icon = -1;
+    gui_desktop_reset_ui();
+
+    gui_win_reset_all();
 
     gui_cursor_init();
+    gui_settings_init();
 
     serial_puts("[GUI] Initialized\n");
 }
@@ -156,6 +169,7 @@ void gui_destroy_all_windows(void)
     }
     gui_window_count = 0;
     gui_focused_id = -1;
+    gui_win_reset_all();
 }
 
 gui_window_t *gui_get_window(int id)
@@ -271,8 +285,12 @@ void gui_win_draw_text(int win_id, int x, int y, const char *str, uint32_t fg, u
 
 void gui_invalidate(int win_id)
 {
-    (void)win_id;
-    gui_needs_redraw = 1;
+    if (win_id >= 0 && win_id < GUI_MAX_WINDOWS &&
+        gui_windows[win_id].id != -1) {
+        gui_user_dirty_win = win_id;
+    } else {
+        gui_needs_redraw = 1;
+    }
 }
 
 /* ── Animation helpers ──────────────────────────────────────────── */

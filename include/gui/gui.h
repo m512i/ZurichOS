@@ -201,9 +201,19 @@ void gui_icons_init(void);
 void gui_icons_draw(void);
 int gui_icons_mouse(int type, int mx, int my, int btn);
 void gui_icon_activate(int action);
+int  gui_icons_index_at(int mx, int my);
+int  gui_icons_action_at(int mx, int my);
+int  gui_icons_action_index(int idx);
+int  gui_icons_add_file(const char *path, const char *label, int is_dir);
+const char *gui_icons_path_index(int idx);
+int  gui_icons_is_dir_index(int idx);
+void gui_icons_snap_index(int idx);
+void gui_icons_snap_all(void);
+void gui_icons_save_positions(void);
 
 /* File Manager */
 int gui_filemanager_create(void);
+int gui_filemanager_create_at(const char *path);
 
 /* Text Editor */
 int gui_editor_create(const char *path);

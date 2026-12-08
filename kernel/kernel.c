@@ -36,7 +36,13 @@
 #include <drivers/framebuffer.h>
 #include <drivers/mouse.h>
 #include <drivers/sb16.h>
+#include <drivers/ac97.h>
+#include <drivers/speaker.h>
 #include <kernel/smp.h>
+#include <net/net.h>
+#include <net/socket.h>
+#include <net/dns.h>
+#include <net/arp.h>
 #include <string.h>
 
 #define KERNEL_HEAP_START   0xD0000000
@@ -215,10 +221,12 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
         } else {
             vga_puts("  APIC addresses not found, using PIC\n");
             serial_puts("[KERNEL] APIC not available, using PIC\n");
+            smp_init();
         }
     } else {
         vga_puts("not available (using PIC)\n");
         serial_puts("[KERNEL] ACPI not available\n");
+        smp_init();
     }
     boot_delay();
 
@@ -229,8 +237,27 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     vga_puts(" devices found\n");
     boot_delay();
 
+    vga_puts("Initializing network... ");
+    net_init();
+    socket_init();
+    {
+        netif_t *nif = net_get_default();
+        if (nif && nif->send) {
+            net_set_ip(0x0A00020F, 0xFFFFFF00, 0x0A000202);
+            dns_init();
+            dns_set_server(0x0A000203);
+            arp_request(0x0A000202);
+            vga_puts_ok();
+            vga_puts(" (10.0.2.15)\n");
+        } else {
+            vga_puts("no NIC\n");
+        }
+    }
+    boot_delay();
+
     vga_puts("Driver isolation... ");
     driver_isolation_init();
+    speaker_init();
     vga_puts_ok();
     vga_puts("\n");
     boot_delay();
@@ -310,13 +337,20 @@ void kernel_main(multiboot_info_t *mboot_info, uint32_t magic)
     boot_delay();
 
     vga_puts("Initializing audio... ");
-    serial_puts("[KERNEL] Initializing Sound Blaster 16\n");
-    if (sb16_init() == 0) {
+    serial_puts("[KERNEL] Initializing AC'97\n");
+    if (ac97_init() == 0) {
         vga_puts_ok();
-        vga_puts(" (SB16)\n");
+        vga_puts(" (AC'97)\n");
     } else {
-        vga_puts("no SB16");
-        vga_puts("\n");
+        serial_puts("[KERNEL] AC'97 unavailable, trying SB16\n");
+        serial_puts("[KERNEL] Initializing Sound Blaster 16\n");
+        if (sb16_init() == 0) {
+            vga_puts_ok();
+            vga_puts(" (SB16)\n");
+        } else {
+            vga_puts("no audio");
+            vga_puts("\n");
+        }
     }
     boot_delay();
 

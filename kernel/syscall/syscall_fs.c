@@ -70,18 +70,21 @@ int32_t sys_write(uint32_t fd, uint32_t buf, uint32_t count, uint32_t arg3, uint
 
     if (count == 0) return 0;
 
-    if (!validate_user_ptr(buf, count)) {
-        return -14;
-    }
-
-    char *str = (char *)buf;
-
     if (fd == FD_STDOUT || fd == FD_STDERR) {
+        if (syscall_gui_is_wm_active())
+            return (int32_t)count;
+        if (!validate_user_ptr(buf, count))
+            return -14;
+        char *s = (char *)buf;
         for (uint32_t i = 0; i < count; i++) {
-            vga_putchar(str[i]);
-            serial_putc(str[i]);
+            vga_putchar(s[i]);
+            serial_putc(s[i]);
         }
         return (int32_t)count;
+    }
+
+    if (!validate_user_ptr(buf, count)) {
+        return -14;
     }
 
     fd_entry_t *fd_table = get_fd_table();
@@ -95,7 +98,7 @@ int32_t sys_write(uint32_t fd, uint32_t buf, uint32_t count, uint32_t arg3, uint
     if (!node) {
         return -9;
     }
-    
+
     uint8_t *buffer = (uint8_t *)buf;
     int bytes_written;
 

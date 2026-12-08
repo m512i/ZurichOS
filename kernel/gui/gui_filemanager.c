@@ -842,6 +842,9 @@ static void fm_init_favs(fm_state_t *fm)
     strcpy(fm->favs[fm->fav_count].path, "/proc"); strcpy(fm->favs[fm->fav_count].label, "Proc"); fm->fav_count++;
     strcpy(fm->favs[fm->fav_count].path, "/disks/hda"); strcpy(fm->favs[fm->fav_count].label, "Disk (hda)"); fm->fav_count++;
     strcpy(fm->favs[fm->fav_count].path, "/tmp"); strcpy(fm->favs[fm->fav_count].label, "Temp"); fm->fav_count++;
+    strcpy(fm->favs[fm->fav_count].path, "/home/user"); strcpy(fm->favs[fm->fav_count].label, "Home"); fm->fav_count++;
+    strcpy(fm->favs[fm->fav_count].path, "/disks/hdb"); strcpy(fm->favs[fm->fav_count].label, "Disk (hdb)"); fm->fav_count++;
+    strcpy(fm->favs[fm->fav_count].path, "/disks/hdb/SHOTS"); strcpy(fm->favs[fm->fav_count].label, "Screenshots"); fm->fav_count++;
 }
 
 
@@ -868,7 +871,7 @@ static int fm_draw_btn(int x, int y, int w, const char *label, int hover, int ac
     uint32_t bg = active ? FM_BTN_ACTIVE : (hover ? FM_BTN_HOVER : FM_BTN_BG);
     fb_fill_rect(x, y, w, 22, bg);
     fb_draw_rect(x, y, w, 22, FM_DIVIDER);
-    int tx = x + (w - (int)strlen(label) * 8) / 2;
+    int tx = x + (w - fb_text_width(label)) / 2;
     fb_draw_string(tx, y + 4, label, FM_BTN_FG, bg);
     return x + w + 2;
 }
@@ -921,7 +924,9 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
         fb_fill_rect(list_x + 4, y+2, list_w-8, FM_PATH_H-4, FM_PATH_EDIT_BG);
         fb_draw_rect(list_x + 4, y+2, list_w-8, FM_PATH_H-4, FM_ACCENT);
         fb_draw_string(list_x + 8, y+5, fm->dialog_buf, FM_PATH_FG, FM_PATH_EDIT_BG);
-        fb_fill_rect(list_x + 8 + fm->dialog_cursor*8, y+4, 1, 14, FM_ACCENT);
+        fb_fill_rect(list_x + 8 +
+                     fb_text_width_n(fm->dialog_buf, fm->dialog_cursor),
+                     y+4, 1, 14, FM_ACCENT);
     } else {
 
         int bx = list_x + 8;
@@ -936,10 +941,10 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
             while (*p && *p != '/') p++;
             if (*p == '/') { *p = '\0'; p++; }
             fb_draw_string(bx, y+5, tok, FM_PATH_FG, FM_HEADER_BG);
-            bx += strlen(tok) * 8;
+            bx += fb_text_width(tok);
             if (*p) {
                 fb_draw_string(bx, y+5, " > ", FM_SIZE_FG, FM_HEADER_BG);
-                bx += 24;
+                bx += fb_text_width(" > ");
             }
         }
     }
@@ -1103,7 +1108,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
             int nl = strlen(e->name);
             if (nl > 8) { strncpy(trunc, e->name, 7); trunc[7]='.'; trunc[8]='\0'; }
             else strcpy(trunc, e->name);
-            int ttx = ix + (FM_ICON_GRID_W-4-(int)strlen(trunc)*8)/2;
+            int ttx = ix + (FM_ICON_GRID_W-4-fb_text_width(trunc))/2;
             fb_draw_string(ttx, iy+FM_ICON_GRID_H-20, trunc,
                            is_sel ? FM_SEL_FG : FM_LABEL_FG, ibg);
             ix += FM_ICON_GRID_W;
@@ -1236,7 +1241,7 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
             strcat(db, " fd:"); itoa_simple(fm->dev_finddir_calls, tmp); strcat(db, tmp);
             strcat(db, " r:"); itoa_simple(fm->dev_read_calls, tmp); strcat(db, tmp);
             strcat(db, " b:"); itoa_simple(fm->dev_read_bytes, tmp); strcat(db, tmp);
-            int dx = cx + cw - (int)strlen(db)*8 - 8;
+            int dx = cx + cw - fb_text_width(db) - 8;
             fb_draw_string(dx, sy+4, db, FM_ACCENT, FM_STATUS_BG);
         }
     }
@@ -1289,7 +1294,9 @@ static void fm_paint(int win_id, int cx, int cy, int cw, int ch)
             fb_fill_rect(dx+12, dy+30, dw-24, 18, FM_PATH_EDIT_BG);
             fb_draw_rect(dx+12, dy+30, dw-24, 18, FM_ACCENT);
             fb_draw_string(dx+16, dy+33, fm->dialog_buf, FM_PATH_FG, FM_PATH_EDIT_BG);
-            fb_fill_rect(dx+16+fm->dialog_cursor*8, dy+32, 1, 14, FM_ACCENT);
+            fb_fill_rect(dx+16 +
+                         fb_text_width_n(fm->dialog_buf, fm->dialog_cursor),
+                         dy+32, 1, 14, FM_ACCENT);
             fb_draw_string(dx+12, dy+56, "Enter=OK  Esc=Cancel", FM_SIZE_FG, FM_DIALOG_BG);
         }
     }
@@ -1729,6 +1736,11 @@ static void fm_destroy(int win_id)
 
 int gui_filemanager_create(void)
 {
+    return gui_filemanager_create_at("/");
+}
+
+int gui_filemanager_create_at(const char *path)
+{
     int win_id = gui_create_window("File Manager", 120, 50, 560, 420,
                                     WIN_FLAG_CLOSABLE | WIN_FLAG_RESIZABLE);
     if (win_id < 0) return -1;
@@ -1743,7 +1755,11 @@ int gui_filemanager_create(void)
     fm->sort_asc = 1;
     fm->view_mode = VIEW_DETAIL;
     fm->show_sidebar = 1;
-    strcpy(fm->path, "/");
+    if (path && path[0] == '/' && vfs_lookup(path))
+        strncpy(fm->path, path, FM_MAX_PATH - 1);
+    else
+        strcpy(fm->path, "/");
+    fm->path[FM_MAX_PATH - 1] = '\0';
 
     fm_init_favs(fm);
 

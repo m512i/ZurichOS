@@ -78,6 +78,7 @@ void gdt_set_kernel_stack(uint32_t stack);
 void gdt_set_kernel_stack_cpu(uint32_t cpu_id, uint32_t stack);
 void gdt_get_ptr_values(uint16_t *limit, uint32_t *base);
 void tss_set_ring1_stack(uint32_t esp1, uint16_t ss1);
+void tss_set_ring2_stack(uint32_t esp2, uint16_t ss2);
 tss_entry_t *tss_get_entry(void);
 tss_entry_t *tss_get_entry_cpu(uint32_t cpu_id);
 uint8_t *tss_get_iopb(void);

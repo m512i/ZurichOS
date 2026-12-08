@@ -4,6 +4,7 @@
 
 #include <kernel/process.h>
 #include <kernel/signal.h>
+#include <kernel/scheduler.h>
 #include <kernel/elf.h>
 #include <kernel/kernel.h>
 #include <mm/pmm.h>
@@ -45,14 +46,14 @@ static void init_process_signals(process_t *proc)
     proc->pending_signals = 0;
     proc->blocked_signals = 0;
     for (int i = 0; i < NSIG; i++) {
-        proc->signal_handlers[i] = (sighandler_t)0;  
+        proc->signal_handlers[i] = (sighandler_t)0;
     }
 }
 
 void process_init(void)
 {
     memset(process_table, 0, sizeof(process_table));
-    
+
     process_table[0].pid = 0;
     process_table[0].ppid = 0;
     process_table[0].pgid = 0;
@@ -64,7 +65,7 @@ void process_init(void)
     init_process_fd_table(&process_table[0]);
     init_process_signals(&process_table[0]);
     strcpy(process_table[0].cwd, "/");
-    
+
     process_table[1].pid = 1;
     process_table[1].ppid = 0;
     process_table[1].pgid = 1;
@@ -76,7 +77,7 @@ void process_init(void)
     init_process_fd_table(&process_table[1]);
     init_process_signals(&process_table[1]);
     strcpy(process_table[1].cwd, "/");
-    
+
     next_pid = 2;
     current_pid = 1;
 }
@@ -84,7 +85,7 @@ void process_init(void)
 process_t *process_get(uint32_t pid)
 {
     for (int i = 0; i < MAX_PROCESSES; i++) {
-        if (process_table[i].state != PROC_STATE_UNUSED && 
+        if (process_table[i].state != PROC_STATE_UNUSED &&
             process_table[i].pid == pid) {
             return &process_table[i];
         }
@@ -123,11 +124,11 @@ uint32_t process_create(const char *name, uint32_t ppid)
             break;
         }
     }
-    
+
     if (slot < 0) {
         return 0;
     }
-    
+
     process_table[slot].pid = next_pid++;
     process_table[slot].ppid = ppid;
     process_table[slot].pgid = process_table[slot].pid;
@@ -140,6 +141,9 @@ uint32_t process_create(const char *name, uint32_t ppid)
     process_table[slot].exit_code = 0;
     process_table[slot].waiting_for_pid = 0;
     process_table[slot].ktask = NULL;
+    process_table[slot].elf_proc = NULL;
+    process_table[slot].page_directory = 0;
+    process_table[slot].usr_break = 0;
     init_process_fd_table(&process_table[slot]);
     init_process_signals(&process_table[slot]);
     /* Inherit CWD from parent */
@@ -152,7 +156,7 @@ uint32_t process_create(const char *name, uint32_t ppid)
             strcpy(process_table[slot].cwd, "/");
         }
     }
-    
+
     return process_table[slot].pid;
 }
 
@@ -164,15 +168,19 @@ int process_kill(uint32_t pid)
     if (pid == 1) {
         return -2;
     }
-    
+
     process_t *proc = process_get(pid);
     if (!proc) {
         return -3;
     }
-    
+
+    proc->exit_code = -9;
     proc->state = PROC_STATE_ZOMBIE;
-    proc->state = PROC_STATE_UNUSED;
-    
+    proc->pending_signals |= (1u << (SIGKILL - 1));
+
+    if (proc->ktask)
+        proc->ktask->state = TASK_STATE_ZOMBIE;
+
     return 0;
 }
 
@@ -199,26 +207,26 @@ int32_t process_fork(void)
 {
     process_t *parent = process_current();
     if (!parent) return -1;
-    
+
     uint32_t child_pid = process_create(parent->name, parent->pid);
     if (child_pid == 0) {
-        return -11;  
+        return -11;
     }
-    
+
     process_t *child = process_get(child_pid);
     if (!child) return -1;
-    
+
     child->pgid = parent->pgid;
-    
+
     for (int i = 0; i < MAX_FDS_PER_PROC; i++) {
         child->fd_table[i] = parent->fd_table[i];
     }
-    
+
     child->blocked_signals = parent->blocked_signals;
     for (int i = 0; i < NSIG; i++) {
         child->signal_handlers[i] = parent->signal_handlers[i];
     }
-    
+
     serial_puts("[FORK] Created child PID ");
     char buf[12];
     int idx = 0;
@@ -229,7 +237,7 @@ int32_t process_fork(void)
     for (int j = 0; j < idx / 2; j++) { char t = buf[j]; buf[j] = buf[idx-1-j]; buf[idx-1-j] = t; }
     serial_puts(buf);
     serial_puts("\n");
-    
+
     return (int32_t)child_pid;
 }
 
@@ -237,22 +245,15 @@ int32_t process_fork(void)
 int32_t process_exec(const char *path, char *const argv[])
 {
     (void)argv;
-    
+
     process_t *proc = process_current();
     if (!proc) return -1;
-    
+
     user_process_t *elf = elf_load_from_file(path);
     if (!elf) {
-        return -2;  
+        return -2;
     }
-    
-    if (proc->elf_proc) {
-        elf_free_process((user_process_t *)proc->elf_proc);
-    }
-    if (proc->kernel_stack) {
-        kfree((void *)proc->kernel_stack);
-    }
-    
+
     const char *name = path;
     const char *slash = path;
     while (*slash) {
@@ -261,25 +262,25 @@ int32_t process_exec(const char *path, char *const argv[])
     }
     strncpy(proc->name, name, PROC_NAME_LEN - 1);
     proc->name[PROC_NAME_LEN - 1] = '\0';
-    
+
     proc->pending_signals = 0;
     for (int i = 0; i < NSIG; i++) {
         proc->signal_handlers[i] = (sighandler_t)0;
     }
-    
+
     for (int i = 3; i < MAX_FDS_PER_PROC; i++) {
         if (proc->fd_table[i].in_use && (proc->fd_table[i].flags & 0x80000000)) {
             proc->fd_table[i].in_use = 0;
             proc->fd_table[i].node = NULL;
         }
     }
-    
+
     serial_puts("[EXEC] Executing ");
     serial_puts(path);
     serial_puts("\n");
-    
+
     elf_execute(elf);
-    
+
     return 0;
 }
 
@@ -287,26 +288,26 @@ int32_t process_exec(const char *path, char *const argv[])
 int32_t process_waitpid(int32_t pid, int32_t *status, int options)
 {
     (void)options;
-    
+
     process_t *parent = process_current();
     if (!parent) return -1;
-    
+
     for (int i = 0; i < MAX_PROCESSES; i++) {
         process_t *child = &process_table[i];
-        
+
         if (child->state == PROC_STATE_UNUSED) continue;
         if (child->ppid != parent->pid) continue;
         if (pid > 0 && child->pid != (uint32_t)pid) continue;
-        
+
         if (child->state == PROC_STATE_ZOMBIE) {
             int32_t child_pid = (int32_t)child->pid;
-            
+
             if (status) {
                 *status = child->exit_code;
             }
-            
+
             child->state = PROC_STATE_UNUSED;
-            
+
             serial_puts("[WAIT] Reaped child PID ");
             char buf[12];
             int idx = 0;
@@ -317,21 +318,21 @@ int32_t process_waitpid(int32_t pid, int32_t *status, int options)
             for (int j = 0; j < idx / 2; j++) { char t = buf[j]; buf[j] = buf[idx-1-j]; buf[idx-1-j] = t; }
             serial_puts(buf);
             serial_puts("\n");
-            
+
             return child_pid;
         }
     }
-    
-    return -10;  
+
+    return -10;
 }
 
 void process_exit(int32_t status)
 {
     process_t *proc = process_current();
     if (!proc || proc->pid <= 1) return;
-    
+
     serial_puts("[EXIT] Process exiting\n");
-    
+
     proc->exit_code = status;
     process_reparent_children(proc->pid);
     process_signal(proc->ppid, SIGCHLD);
@@ -343,7 +344,7 @@ int32_t process_setpgid(uint32_t pid, uint32_t pgid)
 {
     process_t *proc = (pid == 0) ? process_current() : process_get(pid);
     if (!proc) return -3;
-    
+
     proc->pgid = (pgid == 0) ? proc->pid : pgid;
     return 0;
 }
@@ -352,7 +353,7 @@ int32_t process_getpgid(uint32_t pid)
 {
     process_t *proc = (pid == 0) ? process_current() : process_get(pid);
     if (!proc) return -3;
-    
+
     return (int32_t)proc->pgid;
 }
 
@@ -361,16 +362,16 @@ int32_t process_signal(uint32_t pid, int sig)
 {
     if (sig < 0 || sig >= NSIG) return -22;
     if (sig == 0) return process_get(pid) ? 0 : -3;
-    
+
     process_t *proc = process_get(pid);
     if (!proc) return -3;
-    
+
     proc->pending_signals |= (1 << (sig - 1));
-    
+
     if (sig == SIGCONT && proc->state == PROC_STATE_STOPPED) {
         proc->state = PROC_STATE_READY;
     }
-    
+
     return 0;
 }
 
@@ -378,27 +379,27 @@ void process_check_signals(void)
 {
     process_t *proc = process_current();
     if (!proc) return;
-    
+
     uint32_t pending = proc->pending_signals & ~proc->blocked_signals;
     if (pending == 0) return;
-    
+
     for (int sig = 1; sig < NSIG; sig++) {
         if (!(pending & (1 << (sig - 1)))) continue;
-        
+
         proc->pending_signals &= ~(1 << (sig - 1));
-        
+
         sighandler_t handler = proc->signal_handlers[sig];
-        
+
         if (sig == SIGKILL) {
             process_exit(-SIGKILL);
             return;
         }
-        
+
         if (sig == SIGSTOP) {
             proc->state = PROC_STATE_STOPPED;
             return;
         }
-        
+
         if (handler == (sighandler_t)0) {
             if (sig != SIGCHLD && sig != SIGURG && sig != SIGWINCH) {
                 if (sig == SIGCONT) {

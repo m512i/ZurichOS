@@ -53,6 +53,19 @@
 #define SYS_GUI_WIN_CLOSE     131
 #define SYS_GUI_WIN_SET_TITLE 132
 #define SYS_GUI_WIN_FOCUS     133
+#define SYS_HTTP_GET          134
+#define SYS_GUI_WIN_FILL      135
+#define SYS_GUI_WIN_TEXT      136
+#define SYS_GUI_WIN_BEGIN     137
+#define SYS_GUI_WIN_END       138
+#define SYS_HTTP_STREAM_OPEN  139
+#define SYS_HTTP_STREAM_READ  140
+#define SYS_HTTP_STREAM_CLOSE 141
+#define SYS_AUDIO_STREAM_START 142
+#define SYS_AUDIO_STREAM_FEED  143
+#define SYS_AUDIO_STREAM_STOP  144
+#define SYS_AUDIO_STREAM_FREE  145
+#define SYS_AUDIO_STREAM_POS   146
 
 static inline int _syscall0(int num)
 {

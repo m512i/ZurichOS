@@ -94,6 +94,7 @@ typedef struct {
     uint32_t entry;
     uint32_t stack_top;
     uint32_t page_dir;
+    uint32_t seg_top;       /* first free byte above the loaded image */
     uint32_t init_array;
     uint32_t init_array_size;
     uint32_t fini_array;

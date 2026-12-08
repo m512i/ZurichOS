@@ -48,6 +48,7 @@ typedef struct process {
     uint32_t saved_eip, saved_eflags;
     uint32_t saved_cs, saved_ds, saved_es, saved_fs, saved_gs, saved_ss;
     uint32_t page_directory;
+    uint32_t usr_break;
     uint32_t waiting_for_pid;
 
     struct task *ktask;      /* scheduler task acting as this process (ring-3) */

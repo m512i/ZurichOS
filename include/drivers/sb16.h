@@ -56,6 +56,20 @@ int sb16_stream_start(uint16_t sample_rate);
 int sb16_stream_feed(const uint8_t *data, uint32_t length);
 void sb16_stream_finish(void);
 
+/* Actual ring-buffer API implemented by sb16.c */
+void sb16_ring_reset(void);
+uint32_t sb16_ring_write(const uint8_t *data, uint32_t len);
+uint32_t sb16_ring_free(void);
+void sb16_ring_mark_done(void);
+void sb16_start_async(uint16_t sample_rate);
+int sb16_playback_finished(void);
+void sb16_stop_playback(void);
+
+void sb16_set_volume(int percent);
+int sb16_get_volume(void);
+void sb16_set_muted(int muted);
+int sb16_get_muted(void);
+
 
 int sb16_is_present(void);
 

@@ -104,23 +104,21 @@ void cmd_isolation(int argc, char **argv)
     vga_puts("Ring 3: User programs\n\n");
     
     uint32_t total_drivers = pci_get_driver_count();
-    uint32_t isolated = 0;
-    for (uint32_t i = 0; i < total_drivers; i++) {
-        pci_driver_t *drv = pci_get_driver_by_index(i);
-        if (drv && drv->domain) isolated++;
+    uint32_t total_domains = driver_domain_count();
+    uint32_t ring1_domains = 0;
+    for (uint32_t i = 0; i < total_domains; i++) {
+        driver_domain_t *d = driver_domain_get_by_index(i);
+        if (d && d->isolation_level == DRIVER_ISOLATION_RING1) ring1_domains++;
     }
-    
-    vga_puts("Registered drivers: ");
+
+    vga_puts("Registered PCI drivers: ");
     vga_put_dec(total_drivers);
     vga_puts("\n");
-    vga_puts("Isolated (Ring 1):  ");
-    vga_put_dec(isolated);
+    vga_puts("Ring 1 driver domains:  ");
+    vga_put_dec(ring1_domains);
     vga_puts("\n");
-    vga_puts("Unrestricted (R0):  ");
-    vga_put_dec(total_drivers - isolated);
-    vga_puts("\n");
-    vga_puts("Active domains:     ");
-    vga_put_dec(driver_domain_count());
+    vga_puts("Active domains:         ");
+    vga_put_dec(total_domains);
     vga_puts("\n\n");
     vga_puts("Commands:\n");
     vga_puts("  isolation domains  - Show isolation domains\n");

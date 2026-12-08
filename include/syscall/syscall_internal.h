@@ -98,6 +98,22 @@ int32_t sys_gui_win_event(uint32_t win, uint32_t buf, uint32_t arg2, uint32_t ar
 int32_t sys_gui_win_close(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_gui_win_set_title(uint32_t win, uint32_t title, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_gui_win_focus(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_win_fill(uint32_t win, uint32_t xy, uint32_t wh, uint32_t color, uint32_t arg4);
+int32_t sys_gui_win_text(uint32_t win, uint32_t xy, uint32_t str, uint32_t fg, uint32_t bg);
+int32_t sys_gui_win_begin(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_gui_win_end(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_http_get(uint32_t url, uint32_t out, uint32_t max_len, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_http_stream_open(uint32_t ip, uint32_t port, uint32_t path, uint32_t arg3, uint32_t arg4);
+int32_t sys_http_stream_read(uint32_t handle, uint32_t buf, uint32_t len, uint32_t arg3, uint32_t arg4);
+int32_t sys_http_stream_close(uint32_t handle, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+
+int32_t sys_audio_stream_start(uint32_t rate, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_audio_stream_feed(uint32_t buf, uint32_t len, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_audio_stream_stop(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_audio_stream_free(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
+int32_t sys_audio_stream_pos(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 
 int32_t sys_get_ticks(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);
 int32_t sys_sleep(uint32_t ms, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4);

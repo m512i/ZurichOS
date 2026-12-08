@@ -1,4 +1,4 @@
-/* Scheduler 
+/* Scheduler
  * SMP-aware preemptive round-robin scheduler with per-CPU ready queues,
  * CPU affinity, work stealing, and fine-grained per-queue locking.
  */
@@ -6,6 +6,7 @@
 #include <kernel/scheduler.h>
 #include <kernel/kernel.h>
 #include <kernel/smp.h>
+#include <kernel/process.h>
 #include <arch/x86/gdt.h>
 #include <mm/pmm.h>
 #include <mm/heap.h>
@@ -49,7 +50,7 @@ static void idle_task_func(void)
 
 static uint32_t pick_cpu_for_task(task_t *task)
 {
-    
+
     if (task->cpu_affinity != CPU_AFFINITY_NONE) {
         if (task->cpu_affinity < cpu_count &&
             cpu_data[task->cpu_affinity].state == CPU_STATE_ONLINE) {
@@ -57,13 +58,13 @@ static uint32_t pick_cpu_for_task(task_t *task)
         }
     }
 
-    
+
     if (task->last_cpu < cpu_count &&
         cpu_data[task->last_cpu].state == CPU_STATE_ONLINE) {
         return task->last_cpu;
     }
 
-    
+
     uint32_t best_cpu = 0;
     uint32_t min_load = 0xFFFFFFFF;
     for (uint32_t i = 0; i < cpu_count; i++) {
@@ -128,13 +129,13 @@ static void ready_queue_add(task_t *task)
     task->state = TASK_STATE_READY;
 
     if (cpu_online_count > 1) {
-        
+
         uint32_t target = pick_cpu_for_task(task);
         percpu_queue_add(target, task);
         return;
     }
 
-    
+
     uint32_t flags;
     spinlock_irq_save(&ready_queue_lock, &flags);
     if (ready_queue_tail) {
@@ -149,11 +150,11 @@ static void ready_queue_add(task_t *task)
 static task_t *ready_queue_pop(void)
 {
     if (cpu_online_count > 1) {
-        
+
         return percpu_queue_pop(smp_get_cpu_id());
     }
 
-    
+
     uint32_t flags;
     spinlock_irq_save(&ready_queue_lock, &flags);
     task_t *task = ready_queue_head;
@@ -172,7 +173,8 @@ static task_t *alloc_task_slot(void)
     spinlock_irq_save(&task_alloc_lock, &flags);
     for (int i = 0; i < MAX_TASKS; i++) {
         if (tasks[i].state == TASK_STATE_UNUSED) {
-            tasks[i].state = TASK_STATE_READY; 
+            memset(&tasks[i], 0, sizeof(task_t));
+            tasks[i].state = TASK_STATE_READY;
             spinlock_irq_restore(&task_alloc_lock, flags);
             return &tasks[i];
         }
@@ -184,9 +186,9 @@ static task_t *alloc_task_slot(void)
 void scheduler_init(void)
 {
     serial_puts("[SCHED] Initializing scheduler\n");
-    
+
     memset(tasks, 0, sizeof(tasks));
-    
+
     task_t *kernel_task = &tasks[0];
     kernel_task->tid = 0;
     kernel_task->pid = 0;
@@ -196,7 +198,7 @@ void scheduler_init(void)
     kernel_task->base_priority = 0;
     kernel_task->inherited_priority = 0;
     kernel_task->waiting_on = NULL;
-    
+
     kernel_task->kernel_stack = (uint32_t *)kmalloc(DEFAULT_STACK_SIZE);
     kernel_task->kernel_stack_size = DEFAULT_STACK_SIZE;
     kernel_task->esp = 0;
@@ -206,12 +208,12 @@ void scheduler_init(void)
     kernel_task->last_cpu = 0;
     kernel_task->stack_canary = __stack_chk_guard;
     kernel_task->next = NULL;
-    
+
     current_task = kernel_task;
-    
+
     idle_task = task_create("idle", idle_task_func, DEFAULT_STACK_SIZE);
     if (idle_task) {
-        
+
         uint32_t flags;
         spinlock_irq_save(&ready_queue_lock, &flags);
         if (ready_queue_head == idle_task) {
@@ -221,9 +223,9 @@ void scheduler_init(void)
         spinlock_irq_restore(&ready_queue_lock, flags);
         idle_task->state = TASK_STATE_READY;
         idle_task->priority = 255;
-        idle_task->cpu_affinity = 0;  
+        idle_task->cpu_affinity = 0;
     }
-    
+
     serial_puts("[SCHED] Scheduler initialized\n");
 }
 
@@ -234,18 +236,18 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
         serial_puts("[SCHED] No free task slots\n");
         return NULL;
     }
-    
+
     if (stack_size == 0) {
         stack_size = DEFAULT_STACK_SIZE;
     }
-    
+
     uint32_t *stack = (uint32_t *)kmalloc(stack_size);
     if (!stack) {
         serial_puts("[SCHED] Failed to allocate stack\n");
         task->state = TASK_STATE_UNUSED;
         return NULL;
     }
-    
+
     task->tid = __sync_fetch_and_add(&next_tid, 1);
     task->pid = current_task ? current_task->pid : 0;
     strncpy(task->name, name, 31);
@@ -264,25 +266,25 @@ task_t *task_create(const char *name, void (*entry)(void), uint32_t stack_size)
     task->last_cpu = smp_get_cpu_id();
     task->stack_canary = __stack_chk_guard ^ task->tid;
     task->next = NULL;
-    
+
     uint32_t *sp = (uint32_t *)((uint32_t)stack + stack_size);
-    
+
     *(--sp) = (uint32_t)task_exit;
-    
+
     *(--sp) = (uint32_t)entry;
-    *(--sp) = 0;  
-    *(--sp) = 0;  
-    *(--sp) = 0;  
-    *(--sp) = 0;  
-    
+    *(--sp) = 0;
+    *(--sp) = 0;
+    *(--sp) = 0;
+    *(--sp) = 0;
+
     task->esp = (uint32_t)sp;
-    
+
     ready_queue_add(task);
-    
+
     serial_puts("[SCHED] Created task: ");
     serial_puts(name);
     serial_puts("\n");
-    
+
     return task;
 }
 
@@ -301,7 +303,7 @@ void schedule(void)
     if (!scheduler_enabled || scheduler_lock) {
         return;
     }
-    
+
     schedule_force();
 }
 
@@ -310,33 +312,33 @@ void schedule_force(void)
     if (scheduler_lock) {
         return;
     }
-    
+
     task_t *next = ready_queue_pop();
-    
+
     if (!next) {
         return;
     }
-    
+
     if (next == current_task) {
-        return;  
+        return;
     }
-    
+
     task_t *prev = current_task;
-    
+
     if (prev && prev->state == TASK_STATE_RUNNING && prev != idle_task) {
         ready_queue_add(prev);
     }
-    
+
     current_task = next;
     next->state = TASK_STATE_RUNNING;
     next->last_cpu = smp_get_cpu_id();
-    
+
     if (next->kernel_stack) {
         uint32_t stack_top = (uint32_t)next->kernel_stack + next->kernel_stack_size;
         uint32_t my_cpu = smp_get_cpu_id();
         gdt_set_kernel_stack_cpu(my_cpu, stack_top);
     }
-    
+
     if (prev) {
         context_switch(&prev->esp, next->esp);
     }
@@ -347,26 +349,21 @@ void scheduler_tick(void)
     if (!scheduler_enabled || !current_task) {
         return;
     }
-    
-    current_task->cpu_time++;
 
-    /* Ring-3 process tasks are never scheduled by the queue scheduler. They
-     * are preempted directly by the timer ISR (user process path) which parks
-     * them and hands the CPU to the kernel driver loop. */
-    if (current_task->is_user) {
-        return;
+    current_task->cpu_time++;
+    {
+        process_t *p = process_current();
+        if (p) p->cpu_time++;
     }
-    
-    smp_scheduler_tick();
-    
+
     uint64_t now;
     if (idt_is_apic_mode()) {
         now = lapic_get_uptime_ms();
     } else {
         now = pit_get_uptime_ms();
     }
-    
-    
+
+
     if (smp_is_bsp()) {
         for (int i = 0; i < MAX_TASKS; i++) {
             if (tasks[i].state == TASK_STATE_SLEEPING) {
@@ -376,8 +373,11 @@ void scheduler_tick(void)
             }
         }
     }
-    
-    
+
+    if (current_task->is_user) {
+        return;
+    }
+
     if (cpu_online_count > 1) {
         steal_counter++;
         if (steal_counter >= WORK_STEAL_INTERVAL) {
@@ -385,8 +385,8 @@ void scheduler_tick(void)
             scheduler_work_steal();
         }
     }
-    
-    
+
+
     if (current_task && current_task->tid != 0) {
         if (ready_queue_head) {
             schedule();
@@ -402,16 +402,16 @@ void scheduler_tick(void)
 void task_block(uint8_t reason)
 {
     if (!current_task) return;
-    
+
     current_task->state = TASK_STATE_BLOCKED;
     current_task->block_reason = reason;
-    schedule_force(); 
+    schedule_force();
 }
 
 void task_unblock(task_t *task)
 {
     if (!task || task->state != TASK_STATE_BLOCKED) return;
-    
+
     task->block_reason = BLOCK_REASON_NONE;
     ready_queue_add(task);
 }
@@ -419,14 +419,14 @@ void task_unblock(task_t *task)
 void task_sleep(uint32_t ms)
 {
     if (!current_task) return;
-    
+
     uint64_t now;
     if (idt_is_apic_mode()) {
         now = lapic_get_uptime_ms();
     } else {
         now = pit_get_uptime_ms();
     }
-    
+
     current_task->wake_time = now + ms;
     current_task->state = TASK_STATE_SLEEPING;
     schedule();
@@ -446,20 +446,20 @@ void scheduler_disable(void)
 void task_exit(int status)
 {
     (void)status;
-    
+
     if (!current_task) return;
-    
+
     serial_puts("[SCHED] Task exiting: ");
     serial_puts(current_task->name);
     serial_puts("\n");
-    
+
     if (current_task->kernel_stack) {
         kfree(current_task->kernel_stack);
     }
-    
+
     current_task->state = TASK_STATE_ZOMBIE;
     schedule_force();
-    
+
     while (1) {
         __asm__ volatile("hlt");
     }
@@ -469,7 +469,7 @@ void task_set_priority(task_t *task, uint8_t priority)
 {
     if (!task) return;
     task->base_priority = priority;
-    task->priority = (task->inherited_priority > 0 && task->inherited_priority < priority) 
+    task->priority = (task->inherited_priority > 0 && task->inherited_priority < priority)
                      ? task->inherited_priority : priority;
 }
 
@@ -482,11 +482,11 @@ uint8_t task_get_effective_priority(task_t *task)
 void task_boost_priority(task_t *task, uint8_t priority)
 {
     if (!task) return;
-    
+
     if (task->inherited_priority == 0 || priority < task->inherited_priority) {
         task->inherited_priority = priority;
     }
-    
+
     if (priority < task->priority) {
         task->priority = priority;
     }
@@ -495,7 +495,7 @@ void task_boost_priority(task_t *task, uint8_t priority)
 void task_restore_priority(task_t *task)
 {
     if (!task) return;
-    
+
     task->inherited_priority = 0;
     task->priority = task->base_priority;
 }
@@ -553,10 +553,10 @@ void scheduler_work_steal(void)
     uint32_t my_cpu = smp_get_cpu_id();
     per_cpu_t *me = &cpu_data[my_cpu];
 
-    
+
     if (me->run_queue_len > 0) return;
 
-    
+
     uint32_t busiest = my_cpu;
     uint32_t max_len = 0;
     for (uint32_t i = 0; i < cpu_count; i++) {
@@ -568,10 +568,10 @@ void scheduler_work_steal(void)
         }
     }
 
-    
+
     if (max_len < 2 || busiest == my_cpu) return;
 
-    
+
     per_cpu_t *src = &cpu_data[busiest];
 
     uint32_t flags;
@@ -579,19 +579,19 @@ void scheduler_work_steal(void)
 
     task_t *task = src->run_queue_head;
 
-    
+
     task_t *prev_task = NULL;
     while (task) {
         if (task->cpu_affinity == CPU_AFFINITY_NONE ||
             task->cpu_affinity == my_cpu) {
-            break;  
+            break;
         }
         prev_task = task;
         task = task->next;
     }
 
     if (task) {
-        
+
         if (prev_task) {
             prev_task->next = task->next;
         } else {
@@ -607,7 +607,7 @@ void scheduler_work_steal(void)
     spinlock_irq_restore(&src->run_queue_lock, flags);
 
     if (task) {
-        
+
         percpu_queue_add(my_cpu, task);
     }
 }
@@ -648,6 +648,7 @@ task_t *task_alloc_user_slot(const char *name, uint32_t pid)
 void task_free_user_slot(task_t *task)
 {
     if (!task) return;
+    memset(task, 0, sizeof(task_t));
     task->state = TASK_STATE_UNUSED;
 }
 

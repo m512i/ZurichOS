@@ -219,7 +219,7 @@ ring1_enter:
     pushfd
     pop ecx                ; get current EFLAGS
     and ecx, ~(3 << 12)    ; clear IOPL bits (IOPL=0, IOPB enforced)
-    or  ecx, (1 << 9)      ; ensure IF=1 (interrupts enabled)
+    and ecx, ~(1 << 9)     ; driver slice runs non-preemptible (IF=0)
     push ecx               ; EFLAGS
     push eax               ; CS = Ring 1 code segment
     push edx               ; EIP = Ring 1 entry point

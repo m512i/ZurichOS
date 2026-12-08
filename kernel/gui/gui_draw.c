@@ -7,42 +7,119 @@
 
 #include <gui/gui_internal.h>
 #include <gui/gui_cursor.h>
+#include <gui/gui_settings.h>
 #include <drivers/pit.h>
 #include <string.h>
 
+static int gui_isqrt(int v)
+{
+    int r = 0;
+    while ((r + 1) * (r + 1) <= v) r++;
+    return r;
+}
+
+static int gui_round_inset(int y, int h, int r)
+{
+    if (r <= 0) return 0;
+    if (r * 2 > h) r = h / 2;
+    if (r <= 0) return 0;
+
+    int dy;
+    if (y < r) dy = r - 1 - y;
+    else if (y >= h - r) dy = y - (h - r);
+    else return 0;
+
+    int rr = r * r - dy * dy;
+    if (rr < 0) rr = 0;
+    return r - gui_isqrt(rr);
+}
 
 void gui_fill_round(int x, int y, int w, int h, int r, uint32_t color)
 {
-    (void)r;
     if (w <= 0 || h <= 0) return;
-    fb_fill_rect(x, y, w, h, color);
+    if (r <= 0 || r * 2 > w || r * 2 > h) {
+        fb_fill_rect(x, y, w, h, color);
+        return;
+    }
+    for (int row = 0; row < h; row++) {
+        int inset = gui_round_inset(row, h, r);
+        fb_draw_hline(x + inset, y + row, w - 2 * inset, color);
+    }
 }
 
-void gui_fill_round_a(int x, int y, int w, int h, int r, uint32_t rgb, unsigned int a)
+void gui_fill_round_a(int x, int y, int w, int h, int r, uint32_t rgb,
+                      unsigned int a)
 {
-    (void)r;
-    (void)a;
-    if (w <= 0 || h <= 0) return;
-    fb_fill_rect(x, y, w, h, rgb);
+    if (w <= 0 || h <= 0 || a == 0) return;
+    if (a >= 255) {
+        gui_fill_round(x, y, w, h, r, rgb);
+        return;
+    }
+
+    framebuffer_t *fb = fb_get_info();
+    if (!fb || !fb->back_buffer) return;
+
+    uint32_t stride = fb->pitch >> 2;
+    uint32_t sr = (rgb >> 16) & 0xFF;
+    uint32_t sg = (rgb >> 8) & 0xFF;
+    uint32_t sb = rgb & 0xFF;
+
+    for (int row = 0; row < h; row++) {
+        int py = y + row;
+        if (py < 0 || py >= (int)fb->height) continue;
+        int inset = gui_round_inset(row, h, r);
+        int sx = x + inset;
+        int sw = w - 2 * inset;
+        if (sx < 0) { sw += sx; sx = 0; }
+        if (sx + sw > (int)fb->width) sw = (int)fb->width - sx;
+        if (sw <= 0) continue;
+
+        uint32_t *dst = &fb->back_buffer[py * stride + sx];
+        for (int i = 0; i < sw; i++) {
+            uint32_t d = dst[i];
+            uint32_t dr = (d >> 16) & 0xFF;
+            uint32_t dg = (d >> 8) & 0xFF;
+            uint32_t db = d & 0xFF;
+            uint32_t nr = (dr * (255 - a) + sr * a) / 255;
+            uint32_t ng = (dg * (255 - a) + sg * a) / 255;
+            uint32_t nb = (db * (255 - a) + sb * a) / 255;
+            dst[i] = 0xFF000000 | (nr << 16) | (ng << 8) | nb;
+        }
+    }
 }
 
 void gui_draw_round_outline(int x, int y, int w, int h, int r, uint32_t color)
 {
-    (void)r;
-    fb_draw_rect(x, y, w, h, color);
+    if (w <= 0 || h <= 0) return;
+    if (r <= 0 || r * 2 > w || r * 2 > h) {
+        fb_draw_rect(x, y, w, h, color);
+        return;
+    }
+    for (int row = 0; row < h; row++) {
+        int inset = gui_round_inset(row, h, r);
+        if (row == 0 || row == h - 1) {
+            fb_draw_hline(x + inset, y + row, w - 2 * inset, color);
+        } else {
+            fb_draw_hline(x + inset, y + row, 1, color);
+            fb_draw_hline(x + w - 1 - inset, y + row, 1, color);
+        }
+    }
 }
 
 void gui_soft_shadow(int x, int y, int w, int h, int r)
 {
-    (void)r;
-    fb_fill_rect(x + 3, y + 3, w, h, 0x000000);
+    if (!gui_settings_get()->shadows) return;
+    /* Outlines only: the window itself covers the middle, so filling the
+     * whole shadow area was wasted work on every full redraw. */
+    gui_draw_round_outline(x + 5, y + 7, w, h, r, FB_RGB(5, 6, 9));
+    gui_draw_round_outline(x + 2, y + 3, w, h, r, FB_RGB(10, 11, 16));
 }
 
 void gui_draw_text_center(int x, int y, int w, int h, const char *s, int px,
                           uint32_t fg, uint32_t bg)
 {
     (void)px;
-    int tw = (int)strlen(s) * FB_FONT_WIDTH;
+    int tw = fb_text_width(s);
     int tx = x + (w - tw) / 2;
     if (tx < x) tx = x;
     int ty = y + (h - FB_FONT_HEIGHT) / 2;
@@ -50,18 +127,50 @@ void gui_draw_text_center(int x, int y, int w, int h, const char *s, int px,
     fb_draw_string(tx, ty, s, fg, bg);
 }
 
+static void gui_draw_aurora_background(void)
+{
+    int h = gui_screen_h - GUI_TASKBAR_HEIGHT;
+    uint32_t acc = gui_accent_color();
+    int ar = (acc >> 16) & 0xFF;
+    int ag = (acc >> 8) & 0xFF;
+    int ab = acc & 0xFF;
+
+    for (int y = 0; y < h; y++) {
+        int t = (y * 255) / (h > 1 ? h - 1 : 1);
+        int r = 10 + (22 * t) / 255;
+        int g = 13 + (16 * t) / 255;
+        int b = 26 + (38 * t) / 255;
+
+        int dx = (gui_screen_w / 4);
+        int dy = (h / 5);
+        int glow = 0;
+        if (y < h / 2) glow = (h / 2 - y) * 18 / (h / 2);
+        r += (ar * glow) / 255;
+        g += (ag * glow) / 255;
+        b += (ab * glow) / 255;
+        (void)dx; (void)dy;
+
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (b > 255) b = 255;
+        fb_draw_hline(0, y, gui_screen_w, FB_RGB(r, g, b));
+    }
+}
+
 void gui_draw_desktop(void)
 {
     if (gui_wallpaper_loaded()) {
         gui_wallpaper_draw();
     } else {
-        fb_fill_rect(0, 0, gui_screen_w, gui_screen_h - GUI_TASKBAR_HEIGHT, GUI_COLOR_DESKTOP);
+        gui_draw_aurora_background();
     }
 
-    uint32_t wm_fg = gui_wallpaper_loaded() ? FB_RGB(120, 120, 120) : GUI_TEXT_FAINT;
-    int w = (int)strlen("ZurichOS 0.2.0") * FB_FONT_WIDTH;
-    uint32_t wm_bg = gui_wallpaper_loaded() ? GUI_BAR : GUI_COLOR_DESKTOP;
-    fb_draw_string(gui_screen_w - 4 - w, gui_screen_h - GUI_TASKBAR_HEIGHT - 20,
+    uint32_t wm_fg = gui_wallpaper_loaded() ? FB_RGB(150, 150, 150)
+                                            : FB_RGB(110, 116, 132);
+    int w = fb_text_width("ZurichOS 0.2.0");
+    uint32_t wm_bg = gui_wallpaper_loaded() ? GUI_BAR : FB_RGB(14, 16, 24);
+    fb_draw_string(gui_screen_w - 6 - w,
+                   gui_screen_h - GUI_TASKBAR_HEIGHT - 22,
                    "ZurichOS 0.2.0", wm_fg, wm_bg);
 }
 
@@ -94,13 +203,15 @@ void gui_draw_taskbar(void)
 {
     int ty = gui_screen_h - GUI_TASKBAR_HEIGHT;
     int r = GUI_PILL_RADIUS;
+    uint32_t accent = gui_accent_color();
+    uint32_t accent_hi = gui_accent_hi_color();
 
     fb_fill_rect(0, ty, gui_screen_w, GUI_TASKBAR_HEIGHT, GUI_BAR);
     fb_draw_hline(0, ty, gui_screen_w, GUI_EDGE);
 
-    int start_w = 40;
-    int btn_w = 44;
-    int btn_gap = 2;
+    int start_w = GUI_TASKBAR_START_W;
+    int btn_w = GUI_TASKBAR_BTN_W;
+    int btn_gap = GUI_TASKBAR_BTN_GAP;
     int n_btns = 0;
     for (int i = 0; i < gui_window_count; i++)
         if (gui_windows[gui_window_order[i]].id != -1) n_btns++;
@@ -113,12 +224,33 @@ void gui_draw_taskbar(void)
     /* start pill */
     int start_open = (gui_menu_active == MENU_START);
     gui_fill_round(cx, sb_y, start_w, sb_h, r,
-                   start_open ? GUI_ACCENT_PILL : GUI_SURFACE_LIFT);
+                   start_open ? accent : GUI_SURFACE_LIFT);
     gui_draw_text_center(cx, sb_y, start_w, sb_h, "Z", 15,
-                         start_open ? FB_COLOR_WHITE : GUI_ACCENT_HI,
-                         start_open ? GUI_ACCENT_PILL : GUI_SURFACE_LIFT);
+                         start_open ? FB_COLOR_WHITE : accent_hi,
+                         start_open ? accent : GUI_SURFACE_LIFT);
 
-    /* app buttons */
+    {
+        int vx = 12, vw = 78;
+        int vol = gui_audio_muted() ? 0 : gui_audio_volume();
+        char vt[10];
+        int p = 0;
+        if (gui_audio_muted()) {
+            const char *m = "MUTE";
+            while (*m) vt[p++] = *m++;
+        } else {
+            vt[p++] = 'V'; vt[p++] = 'O'; vt[p++] = 'L'; vt[p++] = ' ';
+            if (vol >= 100) { vt[p++] = '1'; vt[p++] = '0'; vt[p++] = '0'; }
+            else if (vol >= 10) { vt[p++] = (char)('0' + vol / 10); vt[p++] = (char)('0' + vol % 10); }
+            else vt[p++] = (char)('0' + vol);
+            vt[p++] = '%';
+        }
+        vt[p] = '\0';
+        uint32_t vbg = GUI_SURFACE_ALT;
+        uint32_t vfg = gui_audio_muted() ? GUI_TEXT_FAINT : GUI_TEXT_DIM;
+        gui_fill_round(vx, sb_y, vw, sb_h, r, vbg);
+        gui_draw_text_center(vx, sb_y, vw, sb_h, vt, 11, vfg, vbg);
+    }
+
     int abx = cx + start_w + 8;
     for (int i = 0; i < gui_window_count; i++) {
         int wid = gui_window_order[i];
@@ -127,21 +259,36 @@ void gui_draw_taskbar(void)
 
         int is_focused = (wid == gui_focused_id);
         int is_minimized = (w->flags & WIN_FLAG_MINIMIZED) != 0;
-        gui_fill_round(abx, sb_y, btn_w, sb_h, r,
-                       is_focused ? GUI_SURFACE_LIFT : GUI_SURFACE_ALT);
+        uint32_t bg = is_focused ? GUI_SURFACE_LIFT : GUI_SURFACE_ALT;
+        gui_fill_round(abx, sb_y, btn_w, sb_h, r, bg);
 
         if (is_focused) {
-            gui_fill_round(abx + (btn_w - 16) / 2, ty + sb_h - 5, 16, 3, 2, GUI_ACCENT_HI);
+            gui_fill_round(abx + 8, ty + sb_h - 5, 16, 3, 2, accent_hi);
         } else if (!is_minimized) {
-            gui_fill_round(abx + (btn_w - 4) / 2, ty + sb_h - 4, 4, 2, 2, GUI_TEXT_FAINT);
+            gui_fill_round(abx + (btn_w - 4) / 2, ty + sb_h - 4, 4, 2, 2,
+                           GUI_TEXT_FAINT);
         }
 
-        char ic[2];
-        ic[0] = w->title[0];
-        ic[1] = '\0';
-        uint32_t ifg = is_focused ? GUI_TEXT : (is_minimized ? GUI_TEXT_FAINT : GUI_TEXT_DIM);
-        gui_draw_text_center(abx, sb_y, btn_w, sb_h, ic, 13, ifg,
-                             is_focused ? GUI_SURFACE_LIFT : GUI_SURFACE_ALT);
+        char icon[2];
+        icon[0] = w->title[0];
+        icon[1] = '\0';
+        gui_fill_round(abx + 8, sb_y + 5, 18, 18, 5,
+                       is_focused ? accent : GUI_SURFACE);
+        gui_draw_text_center(abx + 8, sb_y + 5, 18, 18, icon, 12,
+                             is_focused ? FB_COLOR_WHITE : GUI_TEXT_DIM,
+                             is_focused ? accent : GUI_SURFACE);
+
+        if (gui_settings_get()->taskbar_labels) {
+            char label[64];
+            int n = 0;
+            for (; n < 63 && w->title[n]; n++) label[n] = w->title[n];
+            label[n] = '\0';
+            while (n > 0 && fb_text_width(label) > btn_w - 34)
+                label[--n] = '\0';
+            fb_draw_string(abx + 32, sb_y + (sb_h - FB_FONT_HEIGHT) / 2, label,
+                           is_focused ? GUI_TEXT : (is_minimized ? GUI_TEXT_FAINT : GUI_TEXT_DIM),
+                           bg);
+        }
         abx += btn_w + btn_gap;
     }
 
@@ -150,29 +297,45 @@ void gui_draw_taskbar(void)
     char ft[9];
     rtc_get_time(&now);
     rtc_format_time(&now, ft);
-    char clock[6];
-    clock[0] = ft[0];
-    clock[1] = ft[1];
+
+    char clock[9];
+    int hour = now.hour;
+    int hh = hour;
+    const char *suffix = "";
+    if (!gui_settings_get()->clock_24h) {
+        suffix = (hour >= 12) ? "p" : "a";
+        hh = hour % 12;
+        if (hh == 0) hh = 12;
+    }
+    clock[0] = (char)('0' + hh / 10);
+    clock[1] = (char)('0' + hh % 10);
     clock[2] = ':';
     clock[3] = ft[3];
     clock[4] = ft[4];
-    clock[5] = '\0';
+    clock[5] = suffix[0];
+    clock[6] = '\0';
+
     memset(up, 0, sizeof(up));
     fmt_uptime(up, sizeof(up));
 
     int px_up = 13, px_ck = 13;
-    int uw = (int)strlen(up) * FB_FONT_WIDTH;
-    int cw = (int)strlen(clock) * FB_FONT_WIDTH;
+    int uw = fb_text_width(up);
+    int cw = fb_text_width(clock);
     int cpl = 10;
     int clin_w = cw + cpl * 2;
-    int uplin_w = uw + cpl * 2;
     int cx2 = gui_screen_w - 12 - clin_w;
-    int ux = cx2 - 6 - uplin_w;
 
-    gui_fill_round(ux, sb_y, uplin_w, sb_h, r, GUI_SURFACE_ALT);
-    gui_draw_text_center(ux, sb_y, uplin_w, sb_h, up, px_up, GUI_TEXT_DIM, GUI_SURFACE_ALT);
+    if (gui_settings_get()->show_uptime) {
+        int uplin_w = uw + cpl * 2;
+        int ux = cx2 - 6 - uplin_w;
+        gui_fill_round(ux, sb_y, uplin_w, sb_h, r, GUI_SURFACE_ALT);
+        gui_draw_text_center(ux, sb_y, uplin_w, sb_h, up, px_up, GUI_TEXT_DIM,
+                             GUI_SURFACE_ALT);
+    }
+
     gui_fill_round(cx2, sb_y, clin_w, sb_h, r, GUI_SURFACE_LIFT);
-    gui_draw_text_center(cx2, sb_y, clin_w, sb_h, clock, px_ck, GUI_TEXT, GUI_SURFACE_LIFT);
+    gui_draw_text_center(cx2, sb_y, clin_w, sb_h, clock, px_ck, GUI_TEXT,
+                         GUI_SURFACE_LIFT);
 }
 
 static int draw_ease_out(int t) {
@@ -230,28 +393,39 @@ void gui_draw_window(gui_window_t *w)
     int active = (w->flags & WIN_FLAG_FOCUSED) != 0;
     int skip_content = (anim == ANIM_CLOSE || anim == ANIM_MINIMIZE);
 
-    gui_soft_shadow(ax, ay, aw, ah, GUI_PILL_RADIUS);
+    gui_soft_shadow(ax, ay, aw, ah, GUI_PANEL_RADIUS);
 
     uint32_t win_bg = GUI_COLOR_WINDOW_BG;
-    fb_fill_rect(ax, ay, aw, ah, win_bg);
+    gui_fill_round(ax, ay, aw, ah, GUI_PANEL_RADIUS, win_bg);
 
-    uint32_t bdr = active ? GUI_SURFACE_LIFT : GUI_EDGE;
-    fb_draw_rect(ax, ay, aw, ah, bdr);
+    uint32_t bdr = active ? gui_accent_color() : GUI_EDGE;
+    gui_draw_round_outline(ax, ay, aw, ah, GUI_PANEL_RADIUS, bdr);
+
+    /* Title bar: rounded at the top, flat where it meets the content. */
+    uint32_t title_bg = active ? GUI_SURFACE_LIFT : GUI_SURFACE_ALT;
+    gui_fill_round(ax + 1, ay + 1, aw - 2, GUI_TITLEBAR_HEIGHT,
+                   GUI_PANEL_RADIUS - 1, title_bg);
+    fb_fill_rect(ax + 1, ay + GUI_TITLEBAR_HEIGHT - 6,
+                 aw - 2, 6, title_bg);
+    fb_draw_hline(ax + 1, ay + GUI_TITLEBAR_HEIGHT, aw - 2, GUI_EDGE);
 
     if (active)
-        fb_draw_hline(ax + 1, ay, aw - 2, GUI_ACCENT);
+        fb_draw_hline(ax + GUI_PANEL_RADIUS, ay,
+                      aw - 2 * GUI_PANEL_RADIUS, gui_accent_hi_color());
 
     {
         uint32_t title_fg = active ? GUI_TEXT : GUI_TEXT_DIM;
         int maxw = aw - 3 * 46 - 10;
-        int maxlen = (maxw > 0) ? (maxw / FB_FONT_WIDTH) : 0;
         if (aw > 160) {
             char tb[64];
             int n = 0;
-            for (; n < 63 && w->title[n] && n < maxlen; n++) tb[n] = w->title[n];
+            for (; n < 63 && w->title[n]; n++) tb[n] = w->title[n];
             tb[n] = '\0';
-            fb_draw_string(ax + 13, ay + (GUI_TITLEBAR_HEIGHT - FB_FONT_HEIGHT) / 2,
-                           tb, title_fg, win_bg);
+            while (n > 0 && fb_text_width(tb) > maxw)
+                tb[--n] = '\0';
+            int tx = ax + 13;
+            int ty = ay + (GUI_TITLEBAR_HEIGHT - FB_FONT_HEIGHT) / 2;
+            fb_draw_string(tx, ty, tb, title_fg, title_bg);
         }
     }
 
@@ -269,7 +443,7 @@ void gui_draw_window(gui_window_t *w)
                                      FB_COLOR_WHITE, GUI_DANGER);
             } else {
                 gui_draw_text_center(cbx, ay, btn_zone_w, btn_zone_h, "x", 13,
-                                     GUI_TEXT_FAINT, win_bg);
+                                     GUI_TEXT_FAINT, title_bg);
             }
         }
 
@@ -291,8 +465,13 @@ void gui_draw_window(gui_window_t *w)
         int cy = ay + GUI_TITLEBAR_HEIGHT;
         int cw = aw - 2 * GUI_BORDER_WIDTH;
         int ch = ah - GUI_TITLEBAR_HEIGHT - GUI_BORDER_WIDTH;
-        if (w->on_paint && cw > 0 && ch > 0)
+        if (w->on_paint && cw > 0 && ch > 0) {
+            int ox, oy, ow, oh;
+            fb_get_clip(&ox, &oy, &ow, &oh);
+            fb_set_clip(cx, cy, cw, ch);
             w->on_paint(w->id, cx, cy, cw, ch);
+            fb_set_clip(ox, oy, ow, oh);
+        }
     }
 
     if ((w->flags & WIN_FLAG_RESIZABLE) && !(w->flags & WIN_FLAG_MAXIMIZED) && !skip_content) {
@@ -304,33 +483,124 @@ void gui_draw_window(gui_window_t *w)
     }
 }
 
+#define GUI_MENU_ITEM_H  30
+#define GUI_MENU_SEP_H   9
+#define GUI_MENU_PAD     6
+
+int gui_menu_height(menu_item_t *items, int count)
+{
+    int h = GUI_MENU_PAD * 2;
+    for (int i = 0; i < count; i++)
+        h += items[i].separator ? GUI_MENU_SEP_H : GUI_MENU_ITEM_H;
+    return h;
+}
+
+int gui_menu_hit_test(menu_item_t *items, int count, int mx, int my)
+{
+    int y = gui_menu_y + GUI_MENU_PAD;
+    for (int i = 0; i < count; i++) {
+        int h = items[i].separator ? GUI_MENU_SEP_H : GUI_MENU_ITEM_H;
+        if (my >= y && my < y + h) {
+            if (items[i].separator || items[i].disabled) return -1;
+            if (mx < gui_menu_x || mx >= gui_menu_x + GUI_MENU_W) return -1;
+            return i;
+        }
+        y += h;
+    }
+    return -1;
+}
+
+void gui_draw_icon_art(const uint32_t *art, int x, int y, int size)
+{
+    framebuffer_t *fb = fb_get_info();
+    if (!fb || !fb->back_buffer || !art || size <= 0) return;
+
+    uint32_t *buf = fb->back_buffer;
+    uint32_t pitch = fb->pitch >> 2;
+
+    for (int dy = 0; dy < size; dy++) {
+        int py = y + dy;
+        if (py < 0 || py >= gui_screen_h) continue;
+
+        int sy = (dy * 24) / size;
+        for (int dx = 0; dx < size; dx++) {
+            int px = x + dx;
+            if (px < 0 || px >= gui_screen_w) continue;
+
+            uint32_t c = art[sy * 24 + (dx * 24) / size];
+            uint32_t a = c >> 24;
+            if (!a) continue;
+
+            uint32_t *p = &buf[py * pitch + px];
+            if (a == 255) {
+                *p = c;
+            } else {
+                uint32_t d = *p;
+                uint32_t inv = 255 - a;
+                uint32_t r = (((c >> 16) & 0xFF) * a +
+                              ((d >> 16) & 0xFF) * inv) / 255;
+                uint32_t g = (((c >> 8) & 0xFF) * a +
+                              ((d >> 8) & 0xFF) * inv) / 255;
+                uint32_t b = ((c & 0xFF) * a +
+                              (d & 0xFF) * inv) / 255;
+                *p = 0xFF000000 | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+    fb_dirty_mark(x, y, size, size);
+}
+
 void gui_draw_menu(menu_item_t *items, int count, int mx, int my)
 {
-    int mw = 200;
-    int item_h = 28;
-    int pad = 6;
-    int mh = count * item_h + pad * 2;
+    int mh = gui_menu_height(items, count);
 
-    if (mx + mw > gui_screen_w) mx = gui_screen_w - mw;
-    if (my + mh > gui_screen_h - GUI_TASKBAR_HEIGHT) my = my - mh;
+    if (mx + GUI_MENU_W > gui_screen_w) mx = gui_screen_w - GUI_MENU_W;
+    if (mx < 0) mx = 0;
+    if (my + mh > gui_screen_h - GUI_TASKBAR_HEIGHT)
+        my = my - mh;
+    if (my < 0) my = 0;
     gui_menu_x = mx;
     gui_menu_y = my;
 
-    gui_soft_shadow(mx, my, mw, mh, GUI_PANEL_RADIUS);
-    gui_fill_round(mx, my, mw, mh, GUI_PANEL_RADIUS, GUI_SURFACE);
-    gui_draw_round_outline(mx, my, mw, mh, GUI_PANEL_RADIUS, GUI_EDGE);
+    gui_soft_shadow(mx, my, GUI_MENU_W, mh, GUI_PANEL_RADIUS);
+    gui_fill_round(mx, my, GUI_MENU_W, mh, GUI_PANEL_RADIUS, GUI_SURFACE);
+    gui_draw_round_outline(mx, my, GUI_MENU_W, mh, GUI_PANEL_RADIUS, GUI_EDGE);
+    fb_draw_hline(mx + 10, my + 1, GUI_MENU_W - 20, GUI_SURFACE_LIFT);
 
+    int y = my + GUI_MENU_PAD;
     for (int i = 0; i < count; i++) {
-        int iy = my + pad + i * item_h;
-        int ay = iy + (item_h - FB_FONT_HEIGHT) / 2;
-        int er = GUI_PILL_RADIUS;
-        if (i == gui_menu_hover) {
-            gui_fill_round(mx + 4, iy + 1, mw - 8, item_h - 2, er, GUI_SURFACE_LIFT);
-            gui_fill_round(mx + 4, iy + 5, 3, item_h - 10, 1, GUI_ACCENT);
-            fb_draw_string(mx + 22, ay, items[i].label, GUI_TEXT, GUI_SURFACE_LIFT);
-        } else {
-            fb_draw_string(mx + 22, ay, items[i].label, GUI_TEXT_DIM, GUI_SURFACE);
+        if (items[i].separator) {
+            fb_draw_hline(mx + 12, y + GUI_MENU_SEP_H / 2,
+                          GUI_MENU_W - 24, GUI_EDGE);
+            y += GUI_MENU_SEP_H;
+            continue;
         }
+
+        int hover = (i == gui_menu_hover) && !items[i].disabled;
+        uint32_t bg = hover ? GUI_SURFACE_LIFT : GUI_SURFACE;
+        uint32_t fg = items[i].disabled ? GUI_TEXT_FAINT
+                                       : (hover ? GUI_TEXT : GUI_TEXT_DIM);
+
+        if (hover) {
+            gui_fill_round(mx + 4, y + 1, GUI_MENU_W - 8,
+                           GUI_MENU_ITEM_H - 2, GUI_PILL_RADIUS, bg);
+            gui_fill_round(mx + 6, y + 7, 3, GUI_MENU_ITEM_H - 14, 1,
+                           gui_accent_color());
+        }
+
+        const char *label = items[i].label;
+        int text_x = mx + 22;
+        if (gui_menu_active == MENU_START) {
+            const uint32_t *art = gui_icon_art(items[i].action);
+            if (art)
+                gui_draw_icon_art(art, mx + 12,
+                                  y + (GUI_MENU_ITEM_H - 20) / 2, 20);
+            text_x = mx + 36;
+            while (*label == ' ') label++;
+        }
+        fb_draw_string(text_x, y + (GUI_MENU_ITEM_H - FB_FONT_HEIGHT) / 2,
+                       label, fg, bg);
+        y += GUI_MENU_ITEM_H;
     }
 }
 
@@ -356,7 +626,7 @@ void gui_about_paint(int win_id, int cx, int cy, int cw, int ch)
     };
     for (int i = 0; i < 7; i++) {
         if (lines[i].y + FB_FONT_HEIGHT > ch) break;
-        int wd = (int)strlen(lines[i].text) * FB_FONT_WIDTH;
+        int wd = fb_text_width(lines[i].text);
         int tx = cx + 20 + (i == 0 ? (cw - 40 > wd ? (cw - 40 - wd) / 2 : 0) : 0);
         fb_draw_string(tx, cy + lines[i].y, lines[i].text, lines[i].color, bg);
     }

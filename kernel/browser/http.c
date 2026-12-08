@@ -24,6 +24,15 @@ static void ensure_network(void)
 
     netif_t *netif = net_get_default();
     if (netif && netif->ip != 0) {
+        uint8_t mac[6];
+        if (netif->gateway && arp_lookup(netif->gateway, mac) != 0) {
+            arp_request(netif->gateway);
+            for (int i = 0; i < 500; i++) {
+                net_poll();
+                if (arp_lookup(netif->gateway, mac) == 0) break;
+                for (volatile int d = 0; d < 1000; d++);
+            }
+        }
         net_initialized = 1;
         return;
     }
@@ -31,6 +40,13 @@ static void ensure_network(void)
     serial_puts("[BROWSER] Auto-initializing network...\n");
     net_init();
     socket_init();
+
+    netif_t *nif = net_get_default();
+    if (!nif || !nif->send) {
+        net_initialized = 1;
+        serial_puts("[BROWSER] No network device\n");
+        return;
+    }
 
     uint32_t ip   = (10 << 24) | (0 << 16) | (2 << 8) | 15;
     uint32_t mask = (255 << 24) | (255 << 16) | (255 << 8) | 0;
@@ -43,15 +59,20 @@ static void ensure_network(void)
 
     extern void net_poll(void);
     arp_request(gw);
-    for (int i = 0; i < 5000000; i++) {
+    for (int i = 0; i < 500; i++) {
         net_poll();
         uint8_t mac[6];
         if (arp_lookup(gw, mac) == 0) break;
-        for (volatile int d = 0; d < 100; d++);
+        for (volatile int d = 0; d < 1000; d++);
     }
 
     net_initialized = 1;
     serial_puts("[BROWSER] Network configured (10.0.2.15)\n");
+}
+
+void browser_net_ensure(void)
+{
+    ensure_network();
 }
 
 static void itoa_dec(uint32_t val, char *buf)

@@ -1,6 +1,7 @@
 #include <gui/gui.h>
 #include <gui/gui_internal.h>
 #include <drivers/framebuffer.h>
+#include <drivers/fb_font.h>
 #include <kernel/process.h>
 #include <drivers/serial.h>
 #include <mm/heap.h>
@@ -14,6 +15,7 @@ typedef struct {
     uint32_t owner_pid;
     uint32_t *surface;
     int surface_w, surface_h;
+    int updating;
     int head, tail;
     gui_app_event_t events[GUI_USER_QUEUE_CAP];
 } gui_user_win_t;
@@ -54,19 +56,39 @@ static void gui_user_paint(int win_id, int cx, int cy, int cw, int ch)
     uint32_t ppx = fb->pitch >> 2;
     uint32_t *dst = fb->back_buffer;
 
-    if (cw == uw->surface_w && ch == uw->surface_h) {
-        for (int y = 0; y < ch; y++) {
-            memcpy(dst + (uint32_t)(cy + y) * ppx + (uint32_t)cx,
-                   uw->surface + (uint32_t)y * (uint32_t)uw->surface_w,
-                   (uint32_t)cw * 4);
-        }
-    } else {
-        for (int y = 0; y < ch; y++) {
-            uint32_t sy = (uint32_t)((y * uw->surface_h) / ch);
-            const uint32_t *srow = uw->surface + sy * (uint32_t)uw->surface_w;
-            uint32_t *drow = dst + (uint32_t)(cy + y) * ppx + (uint32_t)cx;
-            for (int x = 0; x < cw; x++)
-                drow[x] = srow[(uint32_t)((x * uw->surface_w) / cw)];
+    /* Clip the destination to the screen before touching memory.  Without
+     * this a window dragged partly off-screen corrupted the heap next to
+     * the framebuffer back buffer. */
+    int x0 = cx, y0 = cy, x1 = cx + cw, y1 = cy + ch;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > (int)fb->width) x1 = (int)fb->width;
+    if (y1 > (int)fb->height) y1 = (int)fb->height;
+
+    int gx, gy, gw, gh;
+    fb_get_clip(&gx, &gy, &gw, &gh);
+    if (x0 < gx) x0 = gx;
+    if (y0 < gy) y0 = gy;
+    if (x1 > gx + gw) x1 = gx + gw;
+    if (y1 > gy + gh) y1 = gy + gh;
+    if (x0 >= x1 || y0 >= y1) return;
+
+    for (int dy = y0; dy < y1; dy++) {
+        int sy = ((dy - cy) * uw->surface_h) / ch;
+        if (sy < 0) sy = 0;
+        if (sy >= uw->surface_h) sy = uw->surface_h - 1;
+        const uint32_t *srow = uw->surface + (uint32_t)sy * (uint32_t)uw->surface_w;
+        uint32_t *drow = dst + (uint32_t)dy * ppx;
+
+        if (cw == uw->surface_w) {
+            memcpy(&drow[x0], &srow[x0 - cx], (uint32_t)(x1 - x0) * 4);
+        } else {
+            for (int dx = x0; dx < x1; dx++) {
+                int sx = ((dx - cx) * uw->surface_w) / cw;
+                if (sx < 0) sx = 0;
+                if (sx >= uw->surface_w) sx = uw->surface_w - 1;
+                drow[dx] = srow[sx];
+            }
         }
     }
 }
@@ -97,6 +119,7 @@ static void gui_user_destroy(int win_id)
     uw->surface_w = 0;
     uw->surface_h = 0;
     uw->owner_pid = 0;
+    uw->updating = 0;
     uw->head = uw->tail = 0;
 }
 
@@ -123,7 +146,8 @@ int gui_win_create(uint32_t pid, const char *title, int x, int y, int sw, int sh
     int win = gui_create_window(title, x, y,
                                 sw + 2 * GUI_BORDER_WIDTH,
                                 sh + GUI_TITLEBAR_HEIGHT + GUI_BORDER_WIDTH,
-                                WIN_FLAG_CLOSABLE | WIN_FLAG_NOFILTER);
+                                WIN_FLAG_CLOSABLE | WIN_FLAG_RESIZABLE |
+                                WIN_FLAG_NOFILTER);
     if (win < 0) {
         kfree(surface);
         return -1;
@@ -158,7 +182,79 @@ int gui_win_blit(uint32_t pid, int win, const uint8_t *src, int sw, int sh)
     gui_user_win_t *uw = &gui_user_win[win];
     if (sw != uw->surface_w || sh != uw->surface_h) return -22;
     memcpy(uw->surface, src, (uint32_t)sw * (uint32_t)sh * 4);
-    gui_needs_redraw = 1;
+    gui_user_dirty_win = win;
+    return 0;
+}
+
+int gui_win_begin(uint32_t pid, int win)
+{
+    if (!gui_user_owned(pid, win)) return -1;
+    gui_user_win[win].updating = 1;
+    return 0;
+}
+
+int gui_win_end(uint32_t pid, int win)
+{
+    if (!gui_user_owned(pid, win)) return -1;
+    gui_user_win[win].updating = 0;
+    gui_user_dirty_win = win;
+    return 0;
+}
+
+int gui_win_any_updating(void)
+{
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++)
+        if (gui_user_win[i].owner_pid && gui_user_win[i].updating)
+            return 1;
+    return 0;
+}
+
+int gui_win_fill(uint32_t pid, int win, int x, int y, int w, int h,
+                 uint32_t color)
+{
+    if (!gui_user_owned(pid, win)) return -1;
+    gui_user_win_t *uw = &gui_user_win[win];
+    if (w <= 0 || h <= 0) return 0;
+
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > uw->surface_w) w = uw->surface_w - x;
+    if (y + h > uw->surface_h) h = uw->surface_h - y;
+    if (w <= 0 || h <= 0) return 0;
+
+    for (int row = 0; row < h; row++) {
+        uint32_t *dst = &uw->surface[(uint32_t)(y + row) * (uint32_t)uw->surface_w + (uint32_t)x];
+        for (int col = 0; col < w; col++) dst[col] = color;
+    }
+    if (!uw->updating) gui_user_dirty_win = win;
+    return 0;
+}
+
+int gui_win_text(uint32_t pid, int win, int x, int y, const char *str,
+                 uint32_t fg, uint32_t bg)
+{
+    if (!gui_user_owned(pid, win) || !str) return -1;
+    gui_user_win_t *uw = &gui_user_win[win];
+
+    int cx = x;
+    while (*str) {
+        unsigned char c = (unsigned char)*str++;
+        if (c == '\n') { cx = x; y += FONT_HEIGHT; continue; }
+        if (c == '\r') { cx = x; continue; }
+
+        if (cx >= 0 && cx + FONT_WIDTH <= uw->surface_w &&
+            y >= 0 && y + FONT_HEIGHT <= uw->surface_h) {
+            const uint8_t *glyph = fb_font_data[c < FONT_CHARS ? c : 0];
+            for (int dy = 0; dy < FONT_HEIGHT; dy++) {
+                uint32_t *dst = &uw->surface[(uint32_t)(y + dy) * (uint32_t)uw->surface_w + (uint32_t)cx];
+                uint8_t bits = glyph[dy];
+                for (int dx = 0; dx < FONT_WIDTH; dx++)
+                    dst[dx] = (bits & (0x80 >> dx)) ? fg : bg;
+            }
+        }
+        cx += FONT_WIDTH;
+    }
+    if (!uw->updating) gui_user_dirty_win = win;
     return 0;
 }
 
@@ -190,6 +286,15 @@ int gui_win_focus(uint32_t pid, int win)
     if (!gui_user_owned(pid, win)) return -1;
     gui_focus_window(win);
     return 0;
+}
+
+void gui_win_reset_all(void)
+{
+    for (int i = 0; i < GUI_MAX_WINDOWS; i++) {
+        if (gui_user_win[i].surface)
+            kfree(gui_user_win[i].surface);
+        memset(&gui_user_win[i], 0, sizeof(gui_user_win[i]));
+    }
 }
 
 void gui_win_cleanup_pid(uint32_t pid)

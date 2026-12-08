@@ -63,12 +63,34 @@ static uint32_t heap_end = 0;
 static uint32_t heap_max = 0;
 static heap_block_t *free_list = NULL;
 
+static int heap_ptr_valid(heap_block_t *b)
+{
+    uint32_t a = (uint32_t)b;
+    return a >= heap_start && a < heap_end && (a & 0x7) == 0;
+}
+
 void heap_init(uint32_t start, uint32_t size)
 {
     heap_start = ALIGN_UP(start, 16);
     heap_end = heap_start;
     heap_max = heap_start + size;
     free_list = NULL;
+
+    /* Map the whole kernel heap once, in the boot page directory.  Every
+     * per-process directory copies the kernel PDEs, so the heap stays valid
+     * no matter which process's CR3 is active.  Expanding lazily while a
+     * user process was current used to map new heap pages into that process
+     * only, then fault when the kernel switched back to another directory. */
+    for (uint32_t addr = ALIGN_DOWN(heap_start, PAGE_SIZE);
+         addr < heap_max; addr += PAGE_SIZE) {
+        if (vmm_is_mapped(addr)) continue;
+        uint32_t phys = pmm_alloc_frame();
+        if (!phys) {
+            heap_max = addr;
+            break;
+        }
+        vmm_map_page(addr, phys, PAGE_KERNEL);
+    }
 }
 
 static int heap_expand(uint32_t size)
@@ -80,6 +102,7 @@ static int heap_expand(uint32_t size)
     }
 
     for (uint32_t addr = heap_end; addr < new_end; addr += PAGE_SIZE) {
+        if (vmm_is_mapped(addr)) continue;
         uint32_t phys = pmm_alloc_frame();
         if (!phys) {
             return -1;
@@ -119,6 +142,17 @@ void *kmalloc(uint32_t size)
 
     heap_block_t *block = free_list;
     while (block) {
+        if (!heap_ptr_valid(block) || block->magic != HEAP_MAGIC) {
+            extern void serial_puts(const char *);
+            serial_puts("[HEAP] Corrupt free list, rebuilding\n");
+            free_list = NULL;
+            break;
+        }
+        if (block->next && !heap_ptr_valid(block->next)) {
+            extern void serial_puts(const char *);
+            serial_puts("[HEAP] Corrupt next pointer, truncating list\n");
+            block->next = NULL;
+        }
         if (block->free && block->size >= size) {
             if (block->size >= size + HEADER_SIZE + HEAP_MIN_SIZE) {
                 heap_block_t *new_block = (heap_block_t *)((uint8_t *)block + HEADER_SIZE + size);
@@ -172,6 +206,10 @@ void *kmalloc(uint32_t size)
     } else {
         heap_block_t *last = free_list;
         while (last->next) {
+            if (!heap_ptr_valid(last->next)) {
+                last->next = NULL;
+                break;
+            }
             last = last->next;
         }
         last->next = block;
@@ -227,10 +265,15 @@ void kfree(void *ptr)
 
     heap_block_t *block = (heap_block_t *)((uint8_t *)ptr - HEADER_SIZE);
 
-    if (block->magic != HEAP_MAGIC) {
+    if (!heap_ptr_valid(block) || block->magic != HEAP_MAGIC) {
         heap_spin_unlock();
         return;
     }
+
+    if (block->next && !heap_ptr_valid(block->next))
+        block->next = NULL;
+    if (block->prev && !heap_ptr_valid(block->prev))
+        block->prev = NULL;
 
     if (!check_guard(ptr, block->user_size)) {
         extern void serial_puts(const char *);

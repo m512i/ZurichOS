@@ -119,6 +119,23 @@ void lapic_timer_init(uint32_t frequency)
     lapic_write(LAPIC_REG_TIMER_INIT, count);
 }
 
+/* Start this CPU's periodic timer using the already-calibrated BSP
+ * frequency.  Unlike lapic_timer_init() this never recalibrates and never
+ * resets the global tick counter, so APs cannot make the system clock run
+ * at N times real time. */
+void lapic_timer_start_ap(void)
+{
+    if (!lapic_base || lapic_timer_freq == 0 || lapic_ticks_per_second == 0)
+        return;
+
+    uint32_t count = lapic_ticks_per_second / lapic_timer_freq;
+    if (count == 0) count = 1;
+
+    lapic_write(LAPIC_REG_TIMER_DIV, 0x03);
+    lapic_write(LAPIC_REG_LVT_TIMER, LAPIC_TIMER_VECTOR | 0x20000);
+    lapic_write(LAPIC_REG_TIMER_INIT, count);
+}
+
 void lapic_timer_stop(void)
 {
     lapic_write(LAPIC_REG_TIMER_INIT, 0);

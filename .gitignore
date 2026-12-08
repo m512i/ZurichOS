@@ -16,8 +16,10 @@ build/
 .DS_Store
 Thumbs.db
 
-# Disk images
+# Disk images and generated media
 disks/fat32disk.img
+disks/video.img
+media/*.zvd
 
 # Toolchain build artifacts
 *.tar.xz
@@ -31,3 +33,4 @@ CHECKLIST.md
 CHECKLIST_V2.md
 CHECKLIST_V3.md
 ROADMAP.md
+scripts/

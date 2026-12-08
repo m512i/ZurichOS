@@ -6,10 +6,12 @@
 #include <gui/gui_internal.h>
 #include <kernel/smp.h>
 #include <kernel/scheduler.h>
+#include <kernel/process.h>
 #include <kernel/sysinfo.h>
 #include <mm/pmm.h>
 #include <mm/heap.h>
 #include <drivers/framebuffer.h>
+#include <drivers/pit.h>
 #include <string.h>
 
 #define SYSMON_BG       GUI_COLOR_WINDOW_BG
@@ -21,6 +23,28 @@
 #define SYSMON_BAR_HEAP FB_RGB(140, 140, 140)
 #define SYSMON_HEADER   FB_RGB(255, 255, 255)
 #define SYSMON_DIVIDER  FB_RGB(45, 45, 45)
+
+static int sysmon_win = -1;
+
+void gui_sysmon_tick(void)
+{
+    if (sysmon_win < 0) return;
+    gui_window_t *w = gui_get_window(sysmon_win);
+    if (!w) { sysmon_win = -1; return; }
+    if (!(w->flags & WIN_FLAG_VISIBLE) || (w->flags & WIN_FLAG_MINIMIZED))
+        return;
+
+    for (int i = gui_window_count - 1; i >= 0; i--) {
+        int wid = gui_window_order[i];
+        gui_window_t *ww = &gui_windows[wid];
+        if (ww->id != -1 && (ww->flags & WIN_FLAG_VISIBLE) &&
+            !(ww->flags & WIN_FLAG_MINIMIZED)) {
+            if (wid == sysmon_win)
+                gui_user_dirty_win = sysmon_win;
+            return;
+        }
+    }
+}
 
 static void itoa_simple(uint32_t val, char *buf)
 {
@@ -50,12 +74,12 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
 
     int y = cy + 8;
     int lx = cx + 12;
-    int val_x = cx + 110;           
-    int bar_w = cw - 210;           
+    int val_x = cx + 110;
+    int bar_w = cw - 210;
     if (bar_w < 40) bar_w = 40;
     int bar_x = val_x;
 
-    
+
     fb_draw_string(lx, y, "System Monitor", SYSMON_HEADER, SYSMON_BG);
     y += 20;
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
@@ -87,21 +111,39 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
     y += 8;
 
-    
+
     fb_draw_string(lx, y, "CPU", SYSMON_HEADER, SYSMON_BG);
     y += 18;
 
     uint32_t ncpus = smp_get_online_count();
     char numbuf[16];
 
-    for (uint32_t i = 0; i < ncpus && i < 8; i++) {
+    static uint64_t last_total[MAX_CPUS];
+    static uint64_t last_idle[MAX_CPUS];
+    static int last_pct[MAX_CPUS];
+    static uint64_t last_sample_ms = 0;
+    static int primed = 0;
+
+    uint64_t now_ms = pit_get_uptime_ms();
+    int resample = (!primed || now_ms - last_sample_ms >= 500);
+
+    for (uint32_t i = 0; i < ncpus && i < MAX_CPUS; i++) {
         per_cpu_t *cpu = smp_get_cpu(i);
         if (!cpu || cpu->state != CPU_STATE_ONLINE) continue;
 
-        int pct = 0;
-        if (cpu->total_ticks > 0) {
-            uint64_t busy = cpu->total_ticks - cpu->idle_ticks;
-            pct = (int)((busy * 100) / cpu->total_ticks);
+        int pct = last_pct[i];
+        if (resample) {
+            uint64_t dt = cpu->total_ticks - last_total[i];
+            uint64_t di = cpu->idle_ticks - last_idle[i];
+            if (dt > 0) {
+                pct = (di >= dt) ? 0 : (int)(((dt - di) * 100) / dt);
+                if (pct > 100) pct = 100;
+            } else {
+                pct = 0;
+            }
+            last_total[i] = cpu->total_ticks;
+            last_idle[i] = cpu->idle_ticks;
+            last_pct[i] = pct;
         }
 
         char label[16] = "CPU ";
@@ -118,15 +160,24 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
         y += 18;
     }
 
+    if (resample) {
+        last_sample_ms = now_ms;
+        primed = 1;
+    }
+
+    fb_draw_string(lx, y, "Scheduler: BSP tasks, APs idle",
+                   GUI_TEXT_FAINT, SYSMON_BG);
+    y += 16;
+
     y += 6;
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
     y += 8;
 
-    
+
     fb_draw_string(lx, y, "Memory", SYSMON_HEADER, SYSMON_BG);
     y += 18;
 
-    uint32_t total_mem = pmm_get_total_memory() / 1024; 
+    uint32_t total_mem = pmm_get_total_memory() / 1024;
     uint32_t used_mem  = pmm_get_used_memory() / 1024;
     (void)pmm_get_free_memory();
     int mem_pct = (total_mem > 0) ? (int)((used_mem * 100) / total_mem) : 0;
@@ -143,7 +194,7 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
     fb_draw_string(bar_x + bar_w + 8, y, mem_str, SYSMON_VALUE, SYSMON_BG);
     y += 18;
 
-    
+
     uint32_t h_allocs, h_frees, h_current, h_bytes, h_peak_a, h_peak_b;
     heap_get_stats(&h_allocs, &h_frees, &h_current, &h_bytes, &h_peak_a, &h_peak_b);
 
@@ -166,60 +217,63 @@ static void sysmon_paint(int win_id, int cx, int cy, int cw, int ch)
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
     y += 8;
 
-    
+
     fb_draw_string(lx, y, "Processes", SYSMON_HEADER, SYSMON_BG);
     y += 18;
 
-    
-    fb_draw_string(lx, y, "TID", SYSMON_LABEL, SYSMON_BG);
-    fb_draw_string(lx + 40, y, "Name", SYSMON_LABEL, SYSMON_BG);
-    fb_draw_string(lx + 180, y, "State", SYSMON_LABEL, SYSMON_BG);
+    fb_draw_string(lx, y, "PID", SYSMON_LABEL, SYSMON_BG);
+    fb_draw_string(lx + 42, y, "TID", SYSMON_LABEL, SYSMON_BG);
+    fb_draw_string(lx + 82, y, "Name", SYSMON_LABEL, SYSMON_BG);
+    fb_draw_string(lx + 220, y, "State", SYSMON_LABEL, SYSMON_BG);
+    fb_draw_string(lx + 312, y, "Ticks", SYSMON_LABEL, SYSMON_BG);
     y += 16;
     fb_draw_hline(cx + 4, y, cw - 8, SYSMON_DIVIDER);
     y += 4;
 
-    
-    int max_tasks = 0;
-    task_t *all = scheduler_get_tasks(&max_tasks);
     int count = 0;
-    for (int i = 0; i < max_tasks && count < 16 && y + 16 < cy + ch; i++) {
-        task_t *task = &all[i];
-        if (task->state == TASK_STATE_ZOMBIE || task->tid == 0) {
-            
-            if (task->tid != 0 || task->state == TASK_STATE_ZOMBIE) continue;
-        }
-        
-        if (task->name[0] == '\0') continue;
+    uint32_t pindex = 0;
+    process_t *proc;
+    while ((proc = process_iterate(&pindex)) != NULL &&
+           count < 16 && y + 16 < cy + ch) {
+        if (proc->state == PROC_STATE_UNUSED) continue;
 
-        itoa_simple(task->tid, numbuf);
+        uint32_t tid = proc->pid;
+        if (proc->ktask) tid = proc->ktask->tid;
+
+        itoa_simple(proc->pid, numbuf);
         fb_draw_string(lx, y, numbuf, SYSMON_VALUE, SYSMON_BG);
 
-        char name[20];
-        strncpy(name, task->name, 19);
-        name[19] = '\0';
-        fb_draw_string(lx + 40, y, name, SYSMON_VALUE, SYSMON_BG);
+        itoa_simple(tid, numbuf);
+        fb_draw_string(lx + 42, y, numbuf, SYSMON_VALUE, SYSMON_BG);
 
-        const char *state = "???";
-        switch (task->state) {
-        case TASK_STATE_RUNNING:  state = "running"; break;
-        case TASK_STATE_READY:    state = "ready";   break;
-        case TASK_STATE_SLEEPING: state = "sleep";   break;
-        case TASK_STATE_BLOCKED:  state = "blocked"; break;
-        case TASK_STATE_ZOMBIE:   state = "zombie";  break;
-        }
-        fb_draw_string(lx + 180, y, state, SYSMON_VALUE, SYSMON_BG);
+        char name[20];
+        strncpy(name, proc->name[0] ? proc->name : "?", 19);
+        name[19] = '\0';
+        fb_draw_string(lx + 82, y, name, SYSMON_VALUE, SYSMON_BG);
+
+        const char *state = process_state_name(proc->state);
+        if (!state) state = "unknown";
+        fb_draw_string(lx + 220, y, state, SYSMON_VALUE, SYSMON_BG);
+
+        itoa_simple(proc->cpu_time, numbuf);
+        fb_draw_string(lx + 312, y, numbuf, SYSMON_VALUE, SYSMON_BG);
 
         y += 16;
         count++;
+    }
+
+    if (count == 0) {
+        fb_draw_string(lx, y, "(no processes)", SYSMON_LABEL, SYSMON_BG);
     }
 }
 
 int gui_sysmon_create(void)
 {
-    int win_id = gui_create_window("System Monitor", 200, 80, 420, 480,
+    int win_id = gui_create_window("System Monitor", 200, 80, 440, 600,
                                     WIN_FLAG_CLOSABLE | WIN_FLAG_RESIZABLE);
     if (win_id < 0) return -1;
 
+    sysmon_win = win_id;
     gui_set_paint_callback(win_id, sysmon_paint);
     return win_id;
 }

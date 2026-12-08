@@ -20,4 +20,6 @@ int browser_http_get(const char *url, browser_http_response_t *resp);
 
 void browser_http_free(browser_http_response_t *resp);
 
+void browser_net_ensure(void);
+
 #endif

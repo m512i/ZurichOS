@@ -87,6 +87,7 @@ typedef struct {
     uint32_t data_start_lba;    
     uint32_t root_cluster;      
     uint32_t total_clusters;    
+    uint32_t alloc_hint;        /* start searching here for a free cluster */
     char volume_label[12];
 } fat32_fs_t;
 
@@ -104,6 +105,14 @@ int fat32_find_entry(fat32_fs_t *fs, uint32_t dir_cluster, const char *name,
 
 int fat32_read_file(fat32_fs_t *fs, uint32_t start_cluster, uint32_t file_size,
                     uint32_t offset, uint32_t size, void *buffer);
+
+/* Sequential-read variant.  cursor_cluster/cursor_index remember the last
+ * cluster copied so a large file does not re-walk its cluster chain from the
+ * beginning for every read. */
+int fat32_read_file_cached(fat32_fs_t *fs, uint32_t start_cluster,
+                           uint32_t file_size, uint32_t offset, uint32_t size,
+                           void *buffer, uint32_t *cursor_index,
+                           uint32_t *cursor_cluster);
 
 uint32_t fat32_alloc_cluster(fat32_fs_t *fs);
 int fat32_free_cluster_chain(fat32_fs_t *fs, uint32_t start_cluster);

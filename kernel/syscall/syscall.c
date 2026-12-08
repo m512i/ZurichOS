@@ -89,7 +89,20 @@
 #define SYS_GUI_WIN_CLOSE     131
 #define SYS_GUI_WIN_SET_TITLE 132
 #define SYS_GUI_WIN_FOCUS     133
-#define MAX_SYSCALL 134
+#define SYS_HTTP_GET          134
+#define SYS_GUI_WIN_FILL      135
+#define SYS_GUI_WIN_TEXT      136
+#define SYS_GUI_WIN_BEGIN     137
+#define SYS_GUI_WIN_END       138
+#define SYS_HTTP_STREAM_OPEN  139
+#define SYS_HTTP_STREAM_READ  140
+#define SYS_HTTP_STREAM_CLOSE 141
+#define SYS_AUDIO_STREAM_START 142
+#define SYS_AUDIO_STREAM_FEED  143
+#define SYS_AUDIO_STREAM_STOP  144
+#define SYS_AUDIO_STREAM_FREE  145
+#define SYS_AUDIO_STREAM_POS   146
+#define MAX_SYSCALL 147
 
 fd_entry_t *get_fd_table(void)
 {
@@ -250,6 +263,19 @@ static syscall_handler_t syscall_table[MAX_SYSCALL] = {
     [SYS_GUI_WIN_CLOSE]     = sys_gui_win_close,
     [SYS_GUI_WIN_SET_TITLE] = sys_gui_win_set_title,
     [SYS_GUI_WIN_FOCUS]     = sys_gui_win_focus,
+    [SYS_HTTP_GET]          = sys_http_get,
+    [SYS_GUI_WIN_FILL]      = sys_gui_win_fill,
+    [SYS_GUI_WIN_TEXT]      = sys_gui_win_text,
+    [SYS_GUI_WIN_BEGIN]     = sys_gui_win_begin,
+    [SYS_GUI_WIN_END]       = sys_gui_win_end,
+    [SYS_HTTP_STREAM_OPEN]  = sys_http_stream_open,
+    [SYS_HTTP_STREAM_READ]  = sys_http_stream_read,
+    [SYS_HTTP_STREAM_CLOSE] = sys_http_stream_close,
+    [SYS_AUDIO_STREAM_START] = sys_audio_stream_start,
+    [SYS_AUDIO_STREAM_FEED]  = sys_audio_stream_feed,
+    [SYS_AUDIO_STREAM_STOP]  = sys_audio_stream_stop,
+    [SYS_AUDIO_STREAM_FREE]  = sys_audio_stream_free,
+    [SYS_AUDIO_STREAM_POS]   = sys_audio_stream_pos,
 };
 
 static void syscall_handler(registers_t *regs)

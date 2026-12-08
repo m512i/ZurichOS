@@ -354,7 +354,7 @@ void wav_play_streaming(struct vfs_node *node, const wav_info_t *info)
                   sample_rate, bits, channels, total_samples);
 
     if (sb16_is_present()) {
-        serial_puts("[WAV] Using Sound Blaster 16\n");
+        serial_puts("[WAV] Using hardware audio ring\n");
 
         int need_convert = (bits != 8 || channels != 1);
         uint8_t *conv_buf = NULL;

@@ -5,10 +5,16 @@
 #include <drivers/ata.h>
 #include <kernel/kernel.h>
 #include <drivers/serial.h>
+#include <sync/spinlock.h>
 #include <string.h>
 
 static ata_drive_t drives[ATA_MAX_DRIVES];
 static int drive_count = 0;
+
+/* The PIO command sequence is stateful (drive/head, sector count, LBA and
+ * data ports).  Two CPUs issuing reads/writes at once corrupt the controller
+ * state and can wedge the whole system. */
+static spinlock_t ata_lock = SPINLOCK_INIT;
 
 static const struct {
     uint16_t io_base;
@@ -208,8 +214,12 @@ int ata_read_sectors(int drive_idx, uint32_t lba, uint8_t count, void *buffer)
     
     uint16_t io_base = drive->io_base;
     uint16_t *buf = (uint16_t *)buffer;
-    
+    uint32_t flags;
+
+    spinlock_irq_save(&ata_lock, &flags);
+
     if (ata_wait(io_base, 1000) < 0) {
+        spinlock_irq_restore(&ata_lock, flags);
         return -3;
     }
     
@@ -228,6 +238,7 @@ int ata_read_sectors(int drive_idx, uint32_t lba, uint8_t count, void *buffer)
     
     for (int s = 0; s < count; s++) {
         if (ata_wait_drq(io_base, 1000) < 0) {
+            spinlock_irq_restore(&ata_lock, flags);
             return -4;
         }
         
@@ -236,6 +247,7 @@ int ata_read_sectors(int drive_idx, uint32_t lba, uint8_t count, void *buffer)
         }
     }
     
+    spinlock_irq_restore(&ata_lock, flags);
     return count;
 }
 
@@ -252,8 +264,12 @@ int ata_write_sectors(int drive_idx, uint32_t lba, uint8_t count, const void *bu
     
     uint16_t io_base = drive->io_base;
     const uint16_t *buf = (const uint16_t *)buffer;
-    
+    uint32_t flags;
+
+    spinlock_irq_save(&ata_lock, &flags);
+
     if (ata_wait(io_base, 1000) < 0) {
+        spinlock_irq_restore(&ata_lock, flags);
         return -3;
     }
     
@@ -272,6 +288,7 @@ int ata_write_sectors(int drive_idx, uint32_t lba, uint8_t count, const void *bu
     
     for (int s = 0; s < count; s++) {
         if (ata_wait_drq(io_base, 1000) < 0) {
+            spinlock_irq_restore(&ata_lock, flags);
             return -4;
         }
         
@@ -281,6 +298,7 @@ int ata_write_sectors(int drive_idx, uint32_t lba, uint8_t count, const void *bu
     }
     ata_flush(drive_idx);
     
+    spinlock_irq_restore(&ata_lock, flags);
     return count;
 }
 

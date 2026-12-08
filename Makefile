@@ -11,6 +11,13 @@ else
     QEMU := qemu-system-i386
 endif
 
+# QEMU frontends.  GTK + SB16 DMA freezes the whole QEMU UI/guest while audio
+# plays (https://bugs.launchpad.net/qemu/+bug/1873769).  SDL avoids the GTK
+# main-loop starvation.  Override on the command line:
+#   make run QEMU_DISPLAY=gtk QEMU_AUDIODEV=sdl
+QEMU_DISPLAY ?= sdl
+QEMU_AUDIODEV ?= sdl
+
 ifeq ($(OS),Windows_NT)
     CROSS_PREFIX ?= D:/i686/bin/i686-elf-
 else
@@ -106,7 +113,7 @@ USER_UTILS := hello counter fibonacci primes banner memtest filetest isolate cto
 USER_SERVICES :=
 USER_INIT := init
 USER_SHELL := shell
-USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc pwd mkdir rm rmdir stat touch demo2w
+USER_BIN := echo cat ls uname whoami pid ps true false hostname clear yes sleep head wc pwd mkdir rm rmdir stat touch browser youtube music
 USER_DESKTOP := desktop
 USER_DOOM := doom
 
@@ -162,7 +169,7 @@ DOOM_OBJ := $(patsubst $(DOOM_DIR)/%.c,$(BUILD_DIR)/doom/%.o,$(DOOM_SRC))
 DOOM_PORT_SRC := usermode/bin/doomgeneric_zurichos.c
 DOOM_PORT_OBJ := $(BUILD_DIR)/usermode/bin/doomgeneric_zurichos.o
 
-.PHONY: all clean run debug iso dirs toolchain-check user-progs copy-progs
+.PHONY: all clean run debug iso dirs toolchain-check user-progs copy-progs video-disk
 
 all: dirs toolchain-check $(KERNEL_ELF) user-progs
 	@echo "Build complete: $(KERNEL_ELF)"
@@ -242,6 +249,10 @@ copy-progs: $(USER_ELFS)
 		mmd -D s -i disks/fat32disk.img ::games 2>/dev/null || true; \
 		mcopy -D o -i disks/fat32disk.img $(USER_DOOM_ELF) ::bin/doom; \
 		mcopy -D o -i disks/fat32disk.img disks/games/doom1.wad ::games/doom1.wad; \
+		if [ -f wallpapers/zurichos_wallpaper.bmp ]; then \
+			mcopy -D o -i disks/fat32disk.img wallpapers/zurichos_wallpaper.bmp ::WALLPPR.BMP; \
+			echo "Wallpaper installed to ::WALLPPR.BMP"; \
+		fi; \
 		echo "Doom installed to ::bin/doom with ::games/doom1.wad"; \
 		if [ -d kernel/music ]; then \
 			for wav in kernel/music/*.wav; do \
@@ -252,25 +263,25 @@ copy-progs: $(USER_ELFS)
 				fi; \
 			done; \
 		fi; \
-		echo "root:x:0:0:root:/root:/bin/sh" > /tmp/zos_passwd; \
-		echo "user:x:1000:1000:User:/home/user:/bin/sh" >> /tmp/zos_passwd; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_passwd ::etc/passwd; \
-		echo "root:x:0:" > /tmp/zos_group; \
-		echo "users:x:100:user" >> /tmp/zos_group; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_group ::etc/group; \
-		echo "zurich" > /tmp/zos_hostname; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_hostname ::etc/hostname; \
-		echo "127.0.0.1 localhost" > /tmp/zos_hosts; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_hosts ::etc/hosts; \
-		echo "export PATH=/bin:/sbin:/usr/bin" > /tmp/zos_profile; \
-		echo "export HOME=/root" >> /tmp/zos_profile; \
-		echo "export USER=root" >> /tmp/zos_profile; \
-		echo "export SHELL=/bin/sh" >> /tmp/zos_profile; \
-		echo "export HOSTNAME=zurich" >> /tmp/zos_profile; \
-		echo "export TERM=vga" >> /tmp/zos_profile; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_profile ::etc/profile; \
-		mcopy -D o -i disks/fat32disk.img /tmp/zos_profile ::home/root/.profile 2>/dev/null || true; \
-		rm -f /tmp/zos_*; \
+		echo "root:x:0:0:root:/root:/bin/sh" > build/zos_passwd; \
+		echo "user:x:1000:1000:User:/home/user:/bin/sh" >> build/zos_passwd; \
+		mcopy -D o -i disks/fat32disk.img build/zos_passwd ::etc/passwd; \
+		echo "root:x:0:" > build/zos_group; \
+		echo "users:x:100:user" >> build/zos_group; \
+		mcopy -D o -i disks/fat32disk.img build/zos_group ::etc/group; \
+		echo "zurich" > build/zos_hostname; \
+		mcopy -D o -i disks/fat32disk.img build/zos_hostname ::etc/hostname; \
+		echo "127.0.0.1 localhost" > build/zos_hosts; \
+		mcopy -D o -i disks/fat32disk.img build/zos_hosts ::etc/hosts; \
+		echo "export PATH=/bin:/sbin:/usr/bin" > build/zos_profile; \
+		echo "export HOME=/root" >> build/zos_profile; \
+		echo "export USER=root" >> build/zos_profile; \
+		echo "export SHELL=/bin/sh" >> build/zos_profile; \
+		echo "export HOSTNAME=zurich" >> build/zos_profile; \
+		echo "export TERM=vga" >> build/zos_profile; \
+		mcopy -D o -i disks/fat32disk.img build/zos_profile ::etc/profile; \
+		mcopy -D o -i disks/fat32disk.img build/zos_profile ::home/root/.profile 2>/dev/null || true; \
+		rm -f build/zos_*; \
 		for elf in $(USER_UTILS_ELF); do \
 			filename=$$(basename $$elf .elf); \
 			mcopy -D o -i disks/fat32disk.img $$elf ::usr/bin/$$filename; \
@@ -357,6 +368,7 @@ $(KERNEL_ELF): $(ALL_OBJ)
 	@$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 $(BUILD_DIR)/boot/%.o: $(BOOT_DIR)/%.asm
+	@mkdir -p $(dir $@)
 	@echo "NASM $<"
 	@$(NASM) $(NASMFLAGS) -o $@ $<
 
@@ -400,8 +412,12 @@ run: all
 		-no-shutdown \
 		-rtc base=localtime \
 		-vga std \
-		-audiodev dsound,id=audio0 \
+		-display $(QEMU_DISPLAY) \
+		-audiodev $(QEMU_AUDIODEV),id=audio0 \
 		-machine pcspk-audiodev=audio0 \
+		-device AC97,audiodev=audio0 \
+		-device intel-hda \
+		-device hda-duplex,audiodev=audio0 \
 		-device sb16,audiodev=audio0 \
 		-netdev user,id=net0,hostfwd=tcp::5555-:80 \
 		-device e1000,netdev=net0 \
@@ -413,10 +429,18 @@ run-iso: iso
 		-boot order=dc \
 		-serial stdio \
 		-m 256M \
+		-smp 4 \
 		-no-shutdown \
 		-vga std \
-		-audiodev dsound,id=audio0 \
+		-display $(QEMU_DISPLAY) \
+		-audiodev $(QEMU_AUDIODEV),id=audio0 \
 		-machine pcspk-audiodev=audio0 \
+		-device AC97,audiodev=audio0 \
+		-device intel-hda \
+		-device hda-duplex,audiodev=audio0 \
+		-device sb16,audiodev=audio0 \
+		-netdev user,id=net0,hostfwd=tcp::5555-:80 \
+		-device e1000,netdev=net0 \
 		$(DISK_ARGS)
 
 debug: all
@@ -429,7 +453,7 @@ debug: all
 		-no-shutdown \
 		-vga std \
 		-cpu 486 \
-		-audiodev dsound,id=audio0 \
+		-audiodev sdl,id=audio0 \
 		-machine pcspk-audiodev=audio0 \
 		$(DISK_ARGS) \
 		-s -S
@@ -443,6 +467,14 @@ sections: all
 
 symbols: all
 	$(OBJDUMP) -t $(KERNEL_ELF) | sort
+
+video-disk:
+	@if [ ! -f disks/video.img ]; then \
+		echo "Creating 256 MB FAT32 video disk..."; \
+		mformat -C -F -c 64 -i disks/video.img -T 524288 -h 32 -s 32 ::; \
+	else \
+		echo "Video disk already exists: disks/video.img"; \
+	fi
 
 clean:
 	rm -rf $(BUILD_DIR)
@@ -466,6 +498,7 @@ help:
 	@echo "  disasm   - Generate disassembly"
 	@echo "  sections - Show ELF sections"
 	@echo "  symbols  - Show symbol table"
+	@echo "  video-disk - Create the 256 MB FAT32 video disk"
 	@echo "  clean    - Remove build artifacts"
 	@echo "  help     - Show this help"
 	@echo ""

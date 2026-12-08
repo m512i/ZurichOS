@@ -7,7 +7,7 @@
 
 static vfs_node_t *vfs_root = NULL;
 
-#define MAX_MOUNTS 8
+#define MAX_MOUNTS 16
 typedef struct {
     char path[VFS_MAX_PATH];
     vfs_node_t *mount_point;    

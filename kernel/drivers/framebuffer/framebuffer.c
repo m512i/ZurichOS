@@ -4,6 +4,7 @@
 
 #include <drivers/framebuffer.h>
 #include <drivers/fb_font.h>
+#include <drivers/fb_font_segoe.h>
 #include <drivers/serial.h>
 #include <drivers/pci.h>
 #include <kernel/kernel.h>
@@ -19,6 +20,54 @@ static volatile int fb_dirty = 0;
 
 static void (*vram_pre_hook)(void) = NULL;
 static void (*vram_post_hook)(void) = NULL;
+
+static int clip_x = 0, clip_y = 0, clip_w = 0, clip_h = 0;
+
+void fb_set_clip(int x, int y, int w, int h)
+{
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)fb.width) w = (int)fb.width - x;
+    if (y + h > (int)fb.height) h = (int)fb.height - y;
+    clip_x = x;
+    clip_y = y;
+    clip_w = (w > 0) ? w : 0;
+    clip_h = (h > 0) ? h : 0;
+}
+
+void fb_get_clip(int *x, int *y, int *w, int *h)
+{
+    if (x) *x = clip_x;
+    if (y) *y = clip_y;
+    if (w) *w = clip_w;
+    if (h) *h = clip_h;
+}
+
+void fb_reset_clip(void)
+{
+    clip_x = 0;
+    clip_y = 0;
+    clip_w = (int)fb.width;
+    clip_h = (int)fb.height;
+}
+
+void fb_copy_rect(int x, int y, int w, int h)
+{
+    if (!fb_available || fb.back_buffer == fb.addr) return;
+    if (w <= 0 || h <= 0) return;
+    if (x < 0) { w += x; x = 0; }
+    if (y < 0) { h += y; y = 0; }
+    if (x + w > (int)fb.width) w = (int)fb.width - x;
+    if (y + h > (int)fb.height) h = (int)fb.height - y;
+    if (w <= 0 || h <= 0) return;
+
+    uint32_t stride = fb.pitch >> 2;
+    for (int row = 0; row < h; row++) {
+        memcpy(&fb.addr[(uint32_t)(y + row) * stride + (uint32_t)x],
+               &fb.back_buffer[(uint32_t)(y + row) * stride + (uint32_t)x],
+               (uint32_t)w * 4);
+    }
+}
 
 void fb_set_vram_hooks(void (*pre)(void), void (*post)(void))
 {
@@ -36,17 +85,17 @@ typedef struct {
     uint32_t bg;
 } fb_cell_t;
 
-static fb_cell_t (*fb_scrollback)[FB_MAX_COLS] = NULL;  
-static uint32_t fb_sb_write = 0;       
-static uint32_t fb_sb_count = 0;       
-static uint32_t fb_sb_offset = 0;      
+static fb_cell_t (*fb_scrollback)[FB_MAX_COLS] = NULL;
+static uint32_t fb_sb_write = 0;
+static uint32_t fb_sb_count = 0;
+static uint32_t fb_sb_offset = 0;
 
 
-static fb_cell_t fb_screen[48][FB_MAX_COLS];  
+static fb_cell_t fb_screen[48][FB_MAX_COLS];
 
 
 static int fb_dirty_x0, fb_dirty_y0, fb_dirty_x1, fb_dirty_y1;
-static int fb_dirty_full = 0;  
+static int fb_dirty_full = 0;
 
 static void fb_dirty_reset(void)
 {
@@ -93,8 +142,8 @@ static void fb_dirty_mark_full(void)
 #define BGA_ENABLED         0x01
 #define BGA_LFB_ENABLED     0x40
 
-#define BGA_ID_MIN          0xB0C0  
-#define BGA_ID_MAX          0xB0C5  
+#define BGA_ID_MIN          0xB0C0
+#define BGA_ID_MAX          0xB0C5
 
 static void bga_write(uint16_t reg, uint16_t val)
 {
@@ -130,7 +179,7 @@ int fb_init(uint32_t phys_addr, uint32_t width, uint32_t height,
     serial_printf(" size=0x%x", fb.size);
     serial_printf(" %dx%d\n", width, height);
 
-    
+
     uint32_t pages = (fb.size + PAGE_SIZE - 1) / PAGE_SIZE;
     for (uint32_t i = 0; i < pages; i++) {
         uint32_t virt = FB_VIRT_BASE + (i * PAGE_SIZE);
@@ -140,15 +189,15 @@ int fb_init(uint32_t phys_addr, uint32_t width, uint32_t height,
 
     fb.addr = (uint32_t *)FB_VIRT_BASE;
 
-    
+
     fb.back_buffer = (uint32_t *)kmalloc(fb.size);
     if (!fb.back_buffer) {
         serial_puts("[FB] ERROR: Failed to allocate back buffer\n");
-        
+
         fb.back_buffer = fb.addr;
     }
 
-    
+
     fb.text_cols = width / FB_FONT_WIDTH;
     fb.text_rows = height / FB_FONT_HEIGHT;
     fb.cursor_x = 0;
@@ -158,8 +207,9 @@ int fb_init(uint32_t phys_addr, uint32_t width, uint32_t height,
     fb.cursor_visible = 1;
 
     fb_available = 1;
+    fb_reset_clip();
 
-    
+
     fb_scrollback = (fb_cell_t (*)[FB_MAX_COLS])kmalloc(
         FB_SCROLLBACK_LINES * FB_MAX_COLS * sizeof(fb_cell_t));
     if (!fb_scrollback) {
@@ -168,10 +218,10 @@ int fb_init(uint32_t phys_addr, uint32_t width, uint32_t height,
         memset(fb_scrollback, 0, FB_SCROLLBACK_LINES * FB_MAX_COLS * sizeof(fb_cell_t));
     }
 
-    
+
     fb_dirty_reset();
 
-    
+
     fb_clear(fb.bg_color);
     fb_swap_buffers();
 
@@ -183,7 +233,7 @@ int fb_init(uint32_t phys_addr, uint32_t width, uint32_t height,
 
 int fb_init_bga(uint32_t width, uint32_t height)
 {
-    
+
     uint16_t bga_id = bga_read(BGA_REG_ID);
     serial_printf("[FB] BGA ID: 0x%x\n", bga_id);
 
@@ -192,14 +242,14 @@ int fb_init_bga(uint32_t width, uint32_t height)
         return -1;
     }
 
-    
+
     pci_device_t *vga_dev = pci_find_device_by_class(PCI_CLASS_DISPLAY, 0x00);
     if (!vga_dev) {
         serial_puts("[FB] No VGA PCI device found\n");
         return -1;
     }
 
-    uint32_t fb_phys = vga_dev->bar[0] & 0xFFFFFFF0;  
+    uint32_t fb_phys = vga_dev->bar[0] & 0xFFFFFFF0;
     serial_printf("[FB] VGA PCI: vendor=0x%x device=0x%x BAR0=0x%x\n",
                   vga_dev->vendor_id, vga_dev->device_id, fb_phys);
 
@@ -208,7 +258,7 @@ int fb_init_bga(uint32_t width, uint32_t height)
         return -1;
     }
 
-    
+
     bga_write(BGA_REG_ENABLE, BGA_DISABLED);
     bga_write(BGA_REG_XRES, (uint16_t)width);
     bga_write(BGA_REG_YRES, (uint16_t)height);
@@ -221,7 +271,7 @@ int fb_init_bga(uint32_t width, uint32_t height)
 
     serial_printf("[FB] BGA mode set: %dx%dx32\n", width, height);
 
-    
+
     uint32_t pitch = width * 4;
 
     return fb_init(fb_phys, width, height, pitch, 32);
@@ -322,7 +372,7 @@ void fb_clear(uint32_t color)
     uint32_t *buf = fb.back_buffer;
     uint32_t pixels = fb.size >> 2;
 
-    
+
     __asm__ volatile(
         "cld\n"
         "rep stosl\n"
@@ -337,10 +387,13 @@ void fb_clear(uint32_t color)
 
 void fb_draw_hline(int x, int y, int width, uint32_t color)
 {
-    if (!fb_available) return;
+    if (!fb_available || clip_w <= 0 || clip_h <= 0) return;
     if (y < 0 || y >= (int)fb.height) return;
     if (x < 0) { width += x; x = 0; }
     if (x + width > (int)fb.width) width = (int)fb.width - x;
+    if (y < clip_y || y >= clip_y + clip_h) return;
+    if (x < clip_x) { width -= clip_x - x; x = clip_x; }
+    if (x + width > clip_x + clip_w) width = clip_x + clip_w - x;
     if (width <= 0) return;
 
     uint32_t *ptr = &fb.back_buffer[y * (fb.pitch >> 2) + x];
@@ -352,10 +405,13 @@ void fb_draw_hline(int x, int y, int width, uint32_t color)
 
 void fb_draw_vline(int x, int y, int height, uint32_t color)
 {
-    if (!fb_available) return;
+    if (!fb_available || clip_w <= 0 || clip_h <= 0) return;
     if (x < 0 || x >= (int)fb.width) return;
     if (y < 0) { height += y; y = 0; }
     if (y + height > (int)fb.height) height = (int)fb.height - y;
+    if (x < clip_x || x >= clip_x + clip_w) return;
+    if (y < clip_y) { height -= clip_y - y; y = clip_y; }
+    if (y + height > clip_y + clip_h) height = clip_y + clip_h - y;
     if (height <= 0) return;
 
     uint32_t stride = fb.pitch >> 2;
@@ -388,7 +444,7 @@ void fb_draw_line(int x0, int y0, int x1, int y1, uint32_t color)
 {
     if (!fb_available) return;
 
-    
+
     int dx = x1 - x0;
     int dy = y1 - y0;
     int sx = (dx > 0) ? 1 : -1;
@@ -400,7 +456,9 @@ void fb_draw_line(int x0, int y0, int x1, int y1, uint32_t color)
     uint32_t stride = fb.pitch >> 2;
 
     while (1) {
-        if (x0 >= 0 && x0 < (int)fb.width && y0 >= 0 && y0 < (int)fb.height) {
+        if (x0 >= 0 && x0 < (int)fb.width && y0 >= 0 && y0 < (int)fb.height &&
+            x0 >= clip_x && x0 < clip_x + clip_w &&
+            y0 >= clip_y && y0 < clip_y + clip_h) {
             fb.back_buffer[y0 * stride + x0] = color;
         }
 
@@ -420,58 +478,156 @@ void fb_draw_line(int x0, int y0, int x1, int y1, uint32_t color)
 
 
 
+static inline uint32_t fb_blend_rgb(uint32_t fg, uint32_t bg, uint32_t a)
+{
+    uint32_t inv = 255 - a;
+    uint32_t r = (((fg >> 16) & 0xFF) * a +
+                  ((bg >> 16) & 0xFF) * inv) / 255;
+    uint32_t g = (((fg >> 8) & 0xFF) * a +
+                  ((bg >> 8) & 0xFF) * inv) / 255;
+    uint32_t b = ((fg & 0xFF) * a + (bg & 0xFF) * inv) / 255;
+    return 0xFF000000 | (r << 16) | (g << 8) | b;
+}
+
 void fb_draw_char(int x, int y, char c, uint32_t fg, uint32_t bg)
 {
-    if (!fb_available) return;
+    if (!fb_available || clip_w <= 0 || clip_h <= 0) return;
 
     uint8_t idx = (uint8_t)c;
     if (idx >= FONT_CHARS) idx = 0;
 
-    const uint8_t *glyph = fb_font_data[idx];
+    int ui = (idx >= 32 && idx <= 126);
+    const uint8_t *glyph = ui ? &fb_font_fixed[idx - 32][0][0]
+                              : fb_font_data[idx];
     uint32_t stride = fb.pitch >> 2;
 
-    for (int dy = 0; dy < FONT_HEIGHT; dy++) {
+    int x0 = 0, x1 = FONT_WIDTH, y0 = 0, y1 = FONT_HEIGHT;
+    if (x < clip_x) x0 = clip_x - x;
+    if (y < clip_y) y0 = clip_y - y;
+    if (x + FONT_WIDTH > clip_x + clip_w) x1 = clip_x + clip_w - x;
+    if (y + FONT_HEIGHT > clip_y + clip_h) y1 = clip_y + clip_h - y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > FONT_WIDTH) x1 = FONT_WIDTH;
+    if (y1 > FONT_HEIGHT) y1 = FONT_HEIGHT;
+    if (x0 >= x1 || y0 >= y1) return;
+
+    for (int dy = y0; dy < y1; dy++) {
         int py = y + dy;
         if (py < 0 || py >= (int)fb.height) continue;
 
-        uint8_t row = glyph[dy];
+        const uint8_t *row = ui ? (glyph + dy * FONT_WIDTH) : NULL;
+        uint8_t bits = ui ? 0 : glyph[dy];
         uint32_t *line = &fb.back_buffer[py * stride + x];
-
-        
-        if (x >= 0 && x + 7 < (int)fb.width) {
-            line[0] = (row & 0x80) ? fg : bg;
-            line[1] = (row & 0x40) ? fg : bg;
-            line[2] = (row & 0x20) ? fg : bg;
-            line[3] = (row & 0x10) ? fg : bg;
-            line[4] = (row & 0x08) ? fg : bg;
-            line[5] = (row & 0x04) ? fg : bg;
-            line[6] = (row & 0x02) ? fg : bg;
-            line[7] = (row & 0x01) ? fg : bg;
-        } else {
-            
-            for (int dx = 0; dx < FONT_WIDTH; dx++) {
-                int px = x + dx;
-                if (px >= 0 && px < (int)fb.width) {
-                    fb.back_buffer[py * stride + px] =
-                        (row & (0x80 >> dx)) ? fg : bg;
-                }
+        for (int dx = x0; dx < x1; dx++) {
+            int px = x + dx;
+            if (px < 0 || px >= (int)fb.width) continue;
+            if (!ui) {
+                line[dx] = (bits & (0x80 >> dx)) ? fg : bg;
+            } else {
+                uint32_t a = row[dx];
+                if (a == 0)
+                    line[dx] = bg;
+                else if (a == 255)
+                    line[dx] = fg;
+                else
+                    line[dx] = fb_blend_rgb(fg, bg, a);
             }
         }
     }
     fb_dirty_mark(x, y, FONT_WIDTH, FONT_HEIGHT);
 }
 
+static void fb_draw_prop_glyph(int x, int y, const uint8_t *cell,
+                               uint32_t fg)
+{
+    uint32_t stride = fb.pitch >> 2;
+
+    for (int dy = 0; dy < FONT_HEIGHT; dy++) {
+        int py = y + dy;
+        if (py < 0 || py >= (int)fb.height) continue;
+        if (py < clip_y || py >= clip_y + clip_h) continue;
+
+        const uint8_t *row = cell + dy * 20;
+        for (int dx = 0; dx < 20; dx++) {
+            uint32_t a = row[dx];
+            if (!a) continue;
+
+            int px = x + dx;
+            if (px < 0 || px >= (int)fb.width) continue;
+            if (px < clip_x || px >= clip_x + clip_w) continue;
+
+            uint32_t *p = &fb.back_buffer[py * stride + px];
+            *p = (a == 255) ? fg : fb_blend_rgb(fg, *p, a);
+        }
+    }
+}
+
+int fb_text_width(const char *str)
+{
+    int max = 0, line = 0;
+    while (*str) {
+        unsigned char c = (unsigned char)*str;
+        if (c == '\n') {
+            if (line > max) max = line;
+            line = 0;
+        } else if (c >= 32 && c <= 126) {
+            line += fb_font_advance[c - 32];
+        } else {
+            line += FONT_WIDTH;
+        }
+        str++;
+    }
+    return line > max ? line : max;
+}
+
+int fb_text_width_n(const char *str, int count)
+{
+    int w = 0;
+    for (int i = 0; i < count && str[i]; i++) {
+        unsigned char c = (unsigned char)str[i];
+        if (c >= 32 && c <= 126)
+            w += fb_font_advance[c - 32];
+        else
+            w += FONT_WIDTH;
+    }
+    return w;
+}
+
 void fb_draw_string(int x, int y, const char *str, uint32_t fg, uint32_t bg)
 {
     if (!fb_available) return;
 
+    const char *scan = str;
+    int line_w = 0;
+    int fill_y = y;
+    while (*scan) {
+        if (*scan == '\n') {
+            if (line_w > 0)
+                fb_fill_rect(x, fill_y, line_w, FONT_HEIGHT, bg);
+            fill_y += FONT_HEIGHT;
+            line_w = 0;
+        } else if ((unsigned char)*scan >= 32 && (unsigned char)*scan <= 126) {
+            line_w += fb_font_advance[(unsigned char)*scan - 32];
+        } else {
+            line_w += FONT_WIDTH;
+        }
+        scan++;
+    }
+    if (line_w > 0)
+        fb_fill_rect(x, fill_y, line_w, FONT_HEIGHT, bg);
+
     int cx = x;
     while (*str) {
-        if (*str == '\n') {
+        unsigned char c = (unsigned char)*str;
+        if (c == '\n') {
             cx = x;
             y += FONT_HEIGHT;
+        } else if (c >= 32 && c <= 126) {
+            fb_draw_prop_glyph(cx - 5, y, &fb_font_prop[c - 32][0][0], fg);
+            cx += fb_font_advance[c - 32];
         } else {
-            fb_draw_char(cx, y, *str, fg, bg);
+            fb_draw_char(cx, y, (char)c, fg, bg);
             cx += FONT_WIDTH;
         }
         str++;
@@ -484,7 +640,7 @@ static void fb_console_scroll(void)
 {
     if (!fb_available) return;
 
-    
+
     if (fb_scrollback) {
         memcpy(fb_scrollback[fb_sb_write], fb_screen[0],
                fb.text_cols * sizeof(fb_cell_t));
@@ -493,26 +649,26 @@ static void fb_console_scroll(void)
             fb_sb_count++;
     }
 
-    
+
     for (uint32_t r = 0; r < fb.text_rows - 1; r++)
         memcpy(fb_screen[r], fb_screen[r + 1],
                fb.text_cols * sizeof(fb_cell_t));
 
-    
+
     for (uint32_t c = 0; c < fb.text_cols; c++) {
         fb_screen[fb.text_rows - 1][c].ch = ' ';
         fb_screen[fb.text_rows - 1][c].fg = fb.fg_color;
         fb_screen[fb.text_rows - 1][c].bg = fb.bg_color;
     }
 
-    
+
     uint32_t row_bytes = fb.pitch * FONT_HEIGHT;
     uint32_t total_text_bytes = fb.pitch * (fb.text_rows * FONT_HEIGHT);
 
     uint8_t *buf = (uint8_t *)fb.back_buffer;
     memmove(buf, buf + row_bytes, total_text_bytes - row_bytes);
 
-    
+
     uint32_t last_row_y = (fb.text_rows - 1) * FONT_HEIGHT;
     fb_fill_rect(0, last_row_y, fb.width, FONT_HEIGHT, fb.bg_color);
     fb_dirty_mark_full();
@@ -525,7 +681,7 @@ static void fb_console_draw_cursor(uint32_t color)
     int x = fb.cursor_x * FB_FONT_WIDTH;
     int y = fb.cursor_y * FB_FONT_HEIGHT + FB_FONT_HEIGHT - 2;
 
-    
+
     fb_draw_hline(x, y, FB_FONT_WIDTH, color);
     fb_draw_hline(x, y + 1, FB_FONT_WIDTH, color);
 }
@@ -552,7 +708,7 @@ void fb_console_clear(void)
     fb.cursor_y = 0;
     fb_sb_offset = 0;
 
-    
+
     for (uint32_t r = 0; r < fb.text_rows; r++) {
         for (uint32_t c = 0; c < fb.text_cols; c++) {
             fb_screen[r][c].ch = ' ';
@@ -607,14 +763,14 @@ void fb_console_clear_color_capture(void)
 
 static int fb_color_to_ansi_fg(uint32_t color)
 {
-    if (color == FB_TERM_FG)      return 0;   
+    if (color == FB_TERM_FG)      return 0;
     if (color == FB_TERM_RED)     return 31;
     if (color == FB_TERM_GREEN)   return 32;
     if (color == FB_TERM_YELLOW)  return 33;
     if (color == FB_TERM_BLUE)    return 34;
     if (color == FB_TERM_MAGENTA) return 35;
     if (color == FB_TERM_CYAN)    return 36;
-    if (color == FB_RGB(210, 210, 210)) return 37; 
+    if (color == FB_RGB(210, 210, 210)) return 37;
     return -1;
 }
 
@@ -633,13 +789,13 @@ void fb_console_putchar(char c)
     }
     if (!fb_available) return;
 
-    
+
     if (fb_sb_offset > 0) {
         fb_sb_offset = 0;
         fb_console_redraw();
     }
 
-    
+
     fb_console_draw_cursor(fb.bg_color);
 
     if (c == '\n') {
@@ -673,22 +829,22 @@ void fb_console_putchar(char c)
         fb.cursor_x++;
     }
 
-    
+
     if (fb.cursor_x >= fb.text_cols) {
         fb.cursor_x = 0;
         fb.cursor_y++;
     }
 
-    
+
     while (fb.cursor_y >= fb.text_rows) {
         fb_console_scroll();
         fb.cursor_y--;
     }
 
-    
+
     fb_console_draw_cursor(FB_TERM_CURSOR);
 
-    
+
     fb_dirty = 1;
 }
 
@@ -700,13 +856,13 @@ void fb_console_puts(const char *str)
     }
     if (!fb_available) return;
 
-    
+
     if (fb_sb_offset > 0) {
         fb_sb_offset = 0;
         fb_console_redraw();
     }
 
-    
+
     fb_console_draw_cursor(fb.bg_color);
 
     while (*str) {
@@ -754,10 +910,10 @@ void fb_console_puts(const char *str)
         }
     }
 
-    
+
     fb_console_draw_cursor(FB_TERM_CURSOR);
 
-    
+
     fb_swap_buffers();
 }
 
@@ -978,15 +1134,15 @@ static void fb_console_render_scrollback(void)
      * If logical >= sb_count -> it's live screen row (logical - sb_count)
      */
 
-    
+
     for (uint32_t r = 0; r < fb.text_rows; r++) {
         int logical = (int)fb_sb_count - (int)fb_sb_offset + (int)r;
 
         if (logical < 0) {
-            
+
             continue;
         } else if (logical < (int)fb_sb_count) {
-            
+
             int idx = ((int)fb_sb_write - (int)fb_sb_count + logical + FB_SCROLLBACK_LINES) % FB_SCROLLBACK_LINES;
             for (uint32_t c = 0; c < fb.text_cols; c++) {
                 fb_cell_t *cell = &fb_scrollback[idx][c];
@@ -995,7 +1151,7 @@ static void fb_console_render_scrollback(void)
                                  cell->ch, cell->fg, cell->bg);
             }
         } else {
-            
+
             int screen_row = logical - (int)fb_sb_count;
             if (screen_row >= 0 && screen_row < (int)fb.text_rows) {
                 for (uint32_t c = 0; c < fb.text_cols; c++) {
@@ -1008,7 +1164,7 @@ static void fb_console_render_scrollback(void)
         }
     }
 
-    
+
     if (fb_sb_offset > 0) {
         const char *ind = "[SCROLL]";
         int x = ((int)fb.text_cols - 8) * FB_FONT_WIDTH;

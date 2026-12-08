@@ -13,6 +13,7 @@
 #include <gui/gui.h>
 #include <gui/gui_internal.h>
 #include <gui/gui_cursor.h>
+#include <gui/gui_settings.h>
 #include <mm/heap.h>
 #include <string.h>
 
@@ -27,6 +28,7 @@ static void gui_restore_console_mode(void)
     keyboard_set_callback(shell_input);
     mouse_set_event_callback(shell_mouse_handler);
     mouse_restore_vram_hooks();
+    mouse_show_cursor();
     fb_console_clear();
     fb_swap_buffers();
     gui_console_active = 0;
@@ -218,12 +220,15 @@ int32_t sys_gui_yield(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t arg3
 {
     (void)arg0; (void)arg1; (void)arg2; (void)arg3; (void)arg4;
 
-    for (volatile int i = 0; i < 8000; i++) {
+    extern volatile int cpu_in_idle;
 
+    for (volatile int i = 0; i < 8000; i++) {
         if (keyboard_has_event() || mouse_has_event())
             return 0;
     }
+    cpu_in_idle = 1;
     __asm__ volatile("sti; hlt");
+    cpu_in_idle = 0;
     return 0;
 }
 
@@ -236,6 +241,7 @@ int32_t sys_gui_setmode(uint32_t mode, uint32_t arg1, uint32_t arg2, uint32_t ar
 
         keyboard_set_callback(NULL);
         mouse_set_event_callback(NULL);
+        mouse_hide_cursor();
         fb_set_vram_hooks(NULL, NULL);
         fb_console_clear();
         gui_console_active = 1;
@@ -311,6 +317,7 @@ int32_t sys_gui_wm_init(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t ar
 
     keyboard_set_callback(NULL);
     mouse_set_event_callback(NULL);
+    mouse_hide_cursor();
     fb_set_vram_hooks(NULL, NULL);
     fb_console_clear();
 
@@ -318,9 +325,7 @@ int32_t sys_gui_wm_init(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t ar
 
     gui_init();
     gui_icons_init();
-
-    if (gui_wallpaper_load("/disks/hda/WALLPPR.BMP") != 0)
-        gui_wallpaper_generate();
+    gui_settings_apply();
 
     gui_running = 1;
     gui_console_active = 1;
@@ -386,6 +391,7 @@ int32_t sys_gui_wm_fini(uint32_t arg0, uint32_t arg1, uint32_t arg2, uint32_t ar
     keyboard_set_callback(shell_input);
     mouse_set_event_callback(shell_mouse_handler);
     mouse_restore_vram_hooks();
+    mouse_show_cursor();
     fb_console_clear();
     fb_swap_buffers();
 
@@ -464,6 +470,36 @@ int32_t sys_gui_win_focus(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t a
 {
     (void)arg1; (void)arg2; (void)arg3; (void)arg4;
     return gui_win_focus(gui_caller_pid(), (int)win);
+}
+
+int32_t sys_gui_win_fill(uint32_t win, uint32_t xy, uint32_t wh, uint32_t color, uint32_t arg4)
+{
+    (void)arg4;
+    int x = (int)(xy & 0xFFFF);
+    int y = (int)(xy >> 16);
+    int w = (int)(wh & 0xFFFF);
+    int h = (int)(wh >> 16);
+    return gui_win_fill(gui_caller_pid(), (int)win, x, y, w, h, color);
+}
+
+int32_t sys_gui_win_text(uint32_t win, uint32_t xy, uint32_t str, uint32_t fg, uint32_t bg)
+{
+    if (!validate_user_string(str, 512)) return -14;
+    int x = (int)(xy & 0xFFFF);
+    int y = (int)(xy >> 16);
+    return gui_win_text(gui_caller_pid(), (int)win, x, y, (const char *)str, fg, bg);
+}
+
+int32_t sys_gui_win_begin(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+    return gui_win_begin(gui_caller_pid(), (int)win);
+}
+
+int32_t sys_gui_win_end(uint32_t win, uint32_t arg1, uint32_t arg2, uint32_t arg3, uint32_t arg4)
+{
+    (void)arg1; (void)arg2; (void)arg3; (void)arg4;
+    return gui_win_end(gui_caller_pid(), (int)win);
 }
 
 

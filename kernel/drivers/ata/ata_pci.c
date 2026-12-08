@@ -13,7 +13,7 @@
 static const pci_device_id_t ata_pci_ids[] = {
     PCI_DEVICE_CLASS(0x010100, 0xFFFF00),
     PCI_DEVICE_CLASS(0x010180, 0xFFFF80),
-    
+
     /* IDE controllers */
     PCI_DEVICE(0x8086, 0x7010),  /* Intel PIIX3 IDE */
     PCI_DEVICE(0x8086, 0x7111),  /* Intel PIIX4 IDE */
@@ -22,14 +22,14 @@ static const pci_device_id_t ata_pci_ids[] = {
     PCI_DEVICE(0x8086, 0x1C00),  /* Intel 6 Series SATA */
     PCI_DEVICE(0x1022, 0x7800),  /* AMD Hudson SATA */
     PCI_DEVICE(0x1002, 0x4390),  /* AMD SB7x0 SATA */
-    
+
     PCI_DEVICE_END
 };
 
 static int ata_pci_probe(pci_device_t *dev, const pci_device_id_t *id)
 {
     (void)id;
-    
+
     serial_puts("[ATA-PCI] Probing IDE controller: ");
     serial_puts("vendor=0x");
     char hex[5];
@@ -46,13 +46,13 @@ static int ata_pci_probe(pci_device_t *dev, const pci_device_id_t *id)
     }
     serial_puts(hex);
     serial_puts("\n");
-    
+
     pci_enable_bus_mastering(dev);
     pci_enable_io_space(dev);
-    
+
     /* ATA is already init via legacy ports in ata_init()
      * This driver just claims the PCI device for the framework */
-    
+
     return 0;
 }
 
@@ -72,15 +72,15 @@ static pci_driver_t ata_pci_driver = {
     .status = DRIVER_STATUS_UNLOADED,
     .devices_bound = 0,
     .domain = NULL,
-    .isolation_level = 1,       
-    .io_port_base = 0x1F0,     
-    .io_port_count = 8         
+    .isolation_level = 0,
+    .io_port_base = 0x1F0,
+    .io_port_count = 8
 };
 
 void ata_pci_register(void)
 {
     pci_register_driver(&ata_pci_driver);
-    
+
     if (ata_pci_driver.domain) {
         driver_domain_t *dom = (driver_domain_t *)ata_pci_driver.domain;
         /* Secondary ATA channel: 0x170-0x177 */

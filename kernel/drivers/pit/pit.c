@@ -4,10 +4,12 @@
  */
 
 #include <drivers/pit.h>
+#include <drivers/ac97.h>
 #include <drivers/mouse.h>
 #include <arch/x86/idt.h>
 #include <kernel/kernel.h>
 #include <kernel/scheduler.h>
+#include <kernel/smp.h>
 #include <apic/lapic.h>
 
 static volatile uint64_t pit_ticks = 0;
@@ -40,18 +42,29 @@ static void maybe_preempt_user(registers_t *regs)
 static void pit_handler(registers_t *regs)
 {
     pit_ticks++;
+    ac97_tick();
     mouse_tick();
-    maybe_preempt_user(regs);
+    smp_scheduler_tick();
     scheduler_tick();
+    maybe_preempt_user(regs);
 }
 
 static void lapic_timer_irq_handler(registers_t *regs)
 {
+    if (!smp_is_bsp()) {
+        per_cpu_t *me = smp_get_current_cpu();
+        me->total_ticks++;
+        me->idle_ticks++;
+        return;             /* irq_handler() sends the LAPIC EOI */
+    }
+
     pit_ticks++;
+    ac97_tick();
     lapic_timer_handler();
     mouse_tick();
-    maybe_preempt_user(regs);
+    smp_scheduler_tick();
     scheduler_tick();
+    maybe_preempt_user(regs);
 }
 
 void pit_init(uint32_t frequency)
@@ -99,10 +112,21 @@ uint32_t pit_get_frequency(void)
     return pit_freq;
 }
 
+extern volatile int cpu_in_idle;
+
 void pit_sleep_ms(uint32_t ms)
 {
-    uint64_t target = pit_ticks + (ms * pit_freq) / 1000;
+    if (pit_freq == 0) return;
+
+    uint64_t target = pit_ticks + ((uint64_t)ms * pit_freq) / 1000;
+    uint32_t flags;
+    __asm__ volatile("pushfl; popl %0; sti" : "=r"(flags));
+
+    cpu_in_idle = 1;
     while (pit_ticks < target) {
-        hlt();
+        __asm__ volatile("hlt");
     }
+    cpu_in_idle = 0;
+
+    __asm__ volatile("pushl %0; popfl" : : "r"(flags) : "memory");
 }

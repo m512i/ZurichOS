@@ -6,6 +6,7 @@
 
 #include <gui/gui.h>
 #include <gui/gui_internal.h>
+#include <gui/gui_settings.h>
 #include <fs/vfs.h>
 #include <mm/heap.h>
 #include <drivers/serial.h>
@@ -214,14 +215,31 @@ void gui_wallpaper_draw(void)
     framebuffer_t *fb = fb_get_info();
     if (!fb || !fb->back_buffer) return;
 
+    int cx, cy, cw, ch;
+    fb_get_clip(&cx, &cy, &cw, &ch);
+    if (cw <= 0 || ch <= 0) return;
+
     uint32_t *buf = fb->back_buffer;
     uint32_t pitch_px = fb->pitch >> 2;
     int copy_w = wp_width;
     if (copy_w > (int)fb->width) copy_w = (int)fb->width;
 
-    for (int y = 0; y < wp_height && y < (int)fb->height; y++) {
-        memcpy(&buf[y * pitch_px], &wallpaper_pixels[y * wp_width],
-               copy_w * 4);
+    int y0 = cy;
+    int y1 = cy + ch;
+    if (y0 < 0) y0 = 0;
+    if (y1 > wp_height) y1 = wp_height;
+    if (y1 > (int)fb->height) y1 = (int)fb->height;
+
+    int x0 = cx;
+    int x1 = cx + cw;
+    if (x0 < 0) x0 = 0;
+    if (x1 > copy_w) x1 = copy_w;
+    if (x0 >= x1) return;
+
+    for (int y = y0; y < y1; y++) {
+        memcpy(&buf[y * pitch_px + x0],
+               &wallpaper_pixels[y * wp_width + x0],
+               (uint32_t)(x1 - x0) * 4);
     }
 }
 
@@ -260,12 +278,16 @@ void gui_wallpaper_generate(void)
     wallpaper_pixels = (uint32_t *)kmalloc((uint32_t)sw * (uint32_t)sh * 4);
     if (!wallpaper_pixels) return;
 
-    
+    uint32_t acc = gui_accent_color();
+    int ar = (acc >> 16) & 0xFF;
+    int ag = (acc >> 8) & 0xFF;
+    int ab = acc & 0xFF;
+
     for (int y = 0; y < sh; y++) {
         uint32_t *row = &wallpaper_pixels[y * sw];
         
-        int r0 = 12, g0 = 14, b0 = 30;   
-        int r1 = 35, g1 = 18, b1 = 52;   
+        int r0 = 12, g0 = 14, b0 = 30;
+        int r1 = 18 + ar / 8, g1 = 18 + ag / 8, b1 = 30 + ab / 8;
         int r = r0 + (r1 - r0) * y / sh;
         int g = g0 + (g1 - g0) * y / sh;
         int b = b0 + (b1 - b0) * y / sh;
@@ -285,9 +307,9 @@ void gui_wallpaper_generate(void)
             if (dist_sq < max_dist) {
                 int glow = 30 - (30 * dist_sq / max_dist);
                 if (glow > 0) {
-                    pr += glow / 3;
-                    pg += glow / 4;
-                    pb += glow / 2;
+                    pr += (ar * glow) / 255;
+                    pg += (ag * glow) / 255;
+                    pb += (ab * glow) / 255;
                 }
             }
 

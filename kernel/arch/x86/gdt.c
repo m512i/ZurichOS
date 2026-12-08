@@ -113,6 +113,12 @@ void tss_set_ring1_stack(uint32_t esp1, uint16_t ss1)
     tss_blocks[0].tss.ss1 = ss1;
 }
 
+void tss_set_ring2_stack(uint32_t esp2, uint16_t ss2)
+{
+    tss_blocks[0].tss.esp2 = esp2;
+    tss_blocks[0].tss.ss2 = ss2;
+}
+
 tss_entry_t *tss_get_entry(void)
 {
     return &tss_blocks[0].tss;

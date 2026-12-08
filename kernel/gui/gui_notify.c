@@ -9,7 +9,7 @@
 #define NOTIFY_WIDTH     260
 #define NOTIFY_HEIGHT    48
 #define NOTIFY_PAD       8
-#define NOTIFY_DURATION  10000 
+#define NOTIFY_DURATION  4000
 #define NOTIFY_CLOSE_SIZE 14
 
 typedef struct {
@@ -60,6 +60,13 @@ void gui_notify_tick(void)
             gui_needs_redraw = 1;
         }
     }
+}
+
+int gui_notify_has_active(void)
+{
+    for (int i = 0; i < NOTIFY_MAX; i++)
+        if (notifications[i].active) return 1;
+    return 0;
 }
 
 void gui_notify_draw(void)

@@ -26,4 +26,11 @@ void vmm_invlpg(uint32_t virt);
 
 uint32_t *vmm_get_current_pagedir(void);
 
+/* Per-process address spaces.  A new directory shares the kernel half
+ * (>= 0xC0000000) with the current one and starts with an empty user half. */
+uint32_t vmm_create_pagedir(void);
+void     vmm_switch_pagedir(uint32_t phys);
+uint32_t vmm_get_pagedir_phys(void);
+void     vmm_destroy_pagedir(uint32_t phys);
+
 #endif

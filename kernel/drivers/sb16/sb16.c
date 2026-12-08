@@ -11,6 +11,7 @@
  */
 
 #include <drivers/sb16.h>
+#include <drivers/ac97.h>
 #include <drivers/serial.h>
 #include <drivers/keyboard.h>
 #include <kernel/kernel.h>
@@ -30,8 +31,9 @@
 #define DMA1_CH1_PAGE       0x83
 
 
-#define DMA_BUF_SIZE    65536
-#define SLOT_SIZE       32768
+/* Two smaller slots keep streaming audio latency low enough for video. */
+#define SLOT_SIZE       8192
+#define DMA_BUF_SIZE    (SLOT_SIZE * 2)
 #define DMA_BUF_PHYS    0x10000
 
 static volatile int sb16_present = 0;
@@ -41,6 +43,9 @@ static volatile int sb16_playing = 0;
 static volatile int have_slot[2];
 static volatile int current_slot;
 static volatile int slot_done;
+
+static int sb16_volume = 100;
+static int sb16_muted = 0;
 
 
 static uint8_t *dma_buf = NULL;
@@ -132,6 +137,33 @@ static void dsp_program(uint16_t sample_rate)
     dsp_write((uint8_t)(cnt >> 8));
 }
 
+static int sb16_fill_slot(int slot)
+{
+    if (!pcm_ring)
+        return 0;
+
+    uint32_t avail = pcm_wr - pcm_rd;
+    if (avail == 0)
+        return 0;
+
+    uint32_t to_copy = (avail < SLOT_SIZE) ? avail : SLOT_SIZE;
+    uint8_t *dst = dma_buf + slot * SLOT_SIZE;
+    uint32_t rpos = pcm_rd % PCM_RING_SIZE;
+
+    if (rpos + to_copy <= PCM_RING_SIZE) {
+        memcpy(dst, pcm_ring + rpos, to_copy);
+    } else {
+        uint32_t first = PCM_RING_SIZE - rpos;
+        memcpy(dst, pcm_ring + rpos, first);
+        memcpy(dst + first, pcm_ring, to_copy - first);
+    }
+    if (to_copy < SLOT_SIZE)
+        memset(dst + to_copy, 128, SLOT_SIZE - to_copy);
+
+    pcm_rd += to_copy;
+    return 1;
+}
+
 static void sb16_isr(registers_t *regs)
 {
     (void)regs;
@@ -142,31 +174,11 @@ static void sb16_isr(registers_t *regs)
     have_slot[finished_slot] = 0;
     current_slot ^= 1;
 
-    if (pcm_ring) {
-        uint32_t avail = pcm_wr - pcm_rd;
-        if (avail > 0) {
-            uint32_t to_copy = (avail < SLOT_SIZE) ? avail : SLOT_SIZE;
-            uint8_t *dst = dma_buf + finished_slot * SLOT_SIZE;
-            uint32_t rpos = pcm_rd % PCM_RING_SIZE;
+    if (sb16_fill_slot(finished_slot))
+        have_slot[finished_slot] = 1;
 
-            if (rpos + to_copy <= PCM_RING_SIZE) {
-                memcpy(dst, pcm_ring + rpos, to_copy);
-            } else {
-                uint32_t first = PCM_RING_SIZE - rpos;
-                memcpy(dst, pcm_ring + rpos, first);
-                memcpy(dst + first, pcm_ring, to_copy - first);
-            }
-            if (to_copy < SLOT_SIZE)
-                memset(dst + to_copy, 128, SLOT_SIZE - to_copy);
-
-            pcm_rd += to_copy;
-            have_slot[finished_slot] = 1;
-        } else if (pcm_finished) {
-
-            dsp_pause();
-            sb16_playing = 0;
-        }
-    }
+    if (!have_slot[current_slot] && sb16_fill_slot(current_slot))
+        have_slot[current_slot] = 1;
 
     if (!have_slot[current_slot]) {
         dsp_pause();
@@ -174,7 +186,9 @@ static void sb16_isr(registers_t *regs)
     }
 
     slot_done = 1;
-    lapic_eoi();
+    /* The common IRQ dispatcher (irq_handler) sends the LAPIC/IOAPIC EOI
+     * (or the PIC EOI when APIC mode is off).  Do not send a second one
+     * here: a duplicate EOI can acknowledge an unrelated in-service IRQ. */
 }
 
 int sb16_init(void)
@@ -218,7 +232,7 @@ int sb16_init(void)
     return 0;
 }
 
-int sb16_is_present(void) { return sb16_present; }
+int sb16_is_present(void) { return sb16_present || ac97_is_present(); }
 
 void sb16_stop(void)
 {
@@ -235,6 +249,10 @@ static void pcm_ring_ensure(void)
 
 void sb16_ring_reset(void)
 {
+    if (ac97_is_present()) {
+        ac97_ring_reset();
+        return;
+    }
     pcm_ring_ensure();
     pcm_wr = 0;
     pcm_rd = 0;
@@ -243,29 +261,95 @@ void sb16_ring_reset(void)
 
 uint32_t sb16_ring_write(const uint8_t *data, uint32_t len)
 {
+    if (ac97_is_present())
+        return ac97_ring_write(data, len);
+
     uint32_t space = PCM_RING_SIZE - (pcm_wr - pcm_rd);
     if (len > space) len = space;
-    for (uint32_t i = 0; i < len; i++)
-        pcm_ring[(pcm_wr + i) % PCM_RING_SIZE] = data[i];
+
+    int volume = sb16_muted ? 0 : sb16_volume;
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t sample = data[i];
+        if (volume != 100) {
+            int scaled = 128 + (((int)sample - 128) * volume) / 100;
+            if (scaled < 0) scaled = 0;
+            if (scaled > 255) scaled = 255;
+            sample = (uint8_t)scaled;
+        }
+        pcm_ring[(pcm_wr + i) % PCM_RING_SIZE] = sample;
+    }
     pcm_wr += len;
     return len;
+}
+
+void sb16_set_volume(int percent)
+{
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    sb16_volume = percent;
+
+    if (ac97_is_present())
+        ac97_set_volume(percent);
+
+    if (sb16_present) {
+        int level = (percent * 15) / 100;
+        uint8_t mix = (uint8_t)((level << 4) | level);
+        outb(SB16_MIXER_ADDR, 0x22);
+        outb(SB16_MIXER_DATA, mix);
+        outb(SB16_MIXER_ADDR, 0x04);
+        outb(SB16_MIXER_DATA, mix);
+    }
+}
+
+int sb16_get_volume(void)
+{
+    return sb16_volume;
+}
+
+void sb16_set_muted(int muted)
+{
+    sb16_muted = muted ? 1 : 0;
+
+    if (ac97_is_present())
+        ac97_set_volume(sb16_muted ? 0 : sb16_volume);
+
+    if (sb16_present) {
+        int level = sb16_muted ? 0 : (sb16_volume * 15) / 100;
+        outb(SB16_MIXER_ADDR, 0x22);
+        outb(SB16_MIXER_DATA, (uint8_t)((level << 4) | level));
+    }
+}
+
+int sb16_get_muted(void)
+{
+    return sb16_muted;
 }
 
 
 uint32_t sb16_ring_free(void)
 {
+    if (ac97_is_present())
+        return ac97_ring_free();
     return PCM_RING_SIZE - (pcm_wr - pcm_rd);
 }
 
 
 void sb16_ring_mark_done(void)
 {
+    if (ac97_is_present()) {
+        ac97_ring_mark_done();
+        return;
+    }
     pcm_finished = 1;
 }
 
 
 void sb16_start_async(uint16_t sample_rate)
 {
+    if (ac97_is_present()) {
+        ac97_start(sample_rate);
+        return;
+    }
 
     for (int s = 0; s < 2; s++) {
         uint8_t *dst = dma_buf + s * SLOT_SIZE;
@@ -300,11 +384,17 @@ void sb16_start_async(uint16_t sample_rate)
 
 int sb16_playback_finished(void)
 {
+    if (ac97_is_present())
+        return ac97_playback_finished();
     return pcm_finished && !sb16_playing;
 }
 
 void sb16_stop_playback(void)
 {
+    if (ac97_is_present()) {
+        ac97_stop();
+        return;
+    }
     dsp_pause();
     sb16_playing = 0;
     pcm_finished = 1;

@@ -659,7 +659,7 @@ static void ed_paint(int win_id, int cx, int cy, int cw, int ch)
             char lnbuf[8];
             ed_itoa(draw_line + 1, lnbuf);
             uint32_t lnfg = (draw_line == cur_line) ? ED_GUTTER_ACT : ED_GUTTER_FG;
-            int lnx = cx + gutter - (int)strlen(lnbuf) * ED_CHAR_W - 4;
+            int lnx = cx + gutter - fb_text_width(lnbuf) - 4;
             fb_draw_string(lnx, py, lnbuf, lnfg, ED_GUTTER_BG);
         }
 
@@ -749,7 +749,7 @@ static void ed_paint(int win_id, int cx, int cy, int cw, int ch)
             strcat(db, " gap:"); ed_itoa(ed->gap_end - ed->gap_start, tmp); strcat(db, tmp);
             strcat(db, " rd:"); ed_itoa(ed->dev_read_bytes, tmp); strcat(db, tmp);
             strcat(db, " wr:"); ed_itoa(ed->dev_write_bytes, tmp); strcat(db, tmp);
-            int dx = cx + cw - (int)strlen(db) * 8 - 8;
+            int dx = cx + cw - fb_text_width(db) - 8;
             fb_draw_string(dx, sy + 2, db, FB_RGB(200,200,255), ED_STATUS_BG);
         }
     }
@@ -763,7 +763,9 @@ static void ed_paint(int win_id, int cx, int cy, int cw, int ch)
         fb_fill_rect(cx + 52, fy + 3, 200, 18, FB_RGB(35,35,35));
         fb_draw_rect(cx + 52, fy + 3, 200, 18, ED_ACCENT);
         fb_draw_string(cx + 56, fy + 5, ed->find_buf, ED_FG, FB_RGB(35,35,35));
-        fb_fill_rect(cx + 56 + ed->find_cursor * 8, fy + 4, 1, 14, ED_ACCENT);
+        fb_fill_rect(cx + 56 +
+                     fb_text_width_n(ed->find_buf, ed->find_cursor),
+                     fy + 4, 1, 14, ED_ACCENT);
         if (ed->find_match_pos >= 0) {
             fb_draw_string(cx + 260, fy + 5, "Found", FB_RGB(100,200,100), ED_FIND_BG);
         } else if (ed->find_buf[0]) {
@@ -822,7 +824,9 @@ static void ed_paint(int win_id, int cx, int cy, int cw, int ch)
             fb_fill_rect(dx+12, dy+30, dw-24, 18, FB_RGB(22,22,22));
             fb_draw_rect(dx+12, dy+30, dw-24, 18, ED_ACCENT);
             fb_draw_string(dx+16, dy+33, ed->dialog_buf, ED_FG, FB_RGB(22,22,22));
-            fb_fill_rect(dx+16+ed->dialog_cursor*8, dy+32, 1, 14, ED_ACCENT);
+            fb_fill_rect(dx+16 +
+                         fb_text_width_n(ed->dialog_buf, ed->dialog_cursor),
+                         dy+32, 1, 14, ED_ACCENT);
             fb_draw_string(dx+12, dy+56, "Enter=OK  Esc=Cancel", ED_DEV_FG, ED_DIALOG_BG);
         }
     }

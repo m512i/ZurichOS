@@ -43,6 +43,7 @@ void lapic_eoi(void);
 uint32_t lapic_get_id(void);
 void lapic_send_ipi(uint32_t apic_id, uint32_t vector);
 void lapic_timer_init(uint32_t frequency);
+void lapic_timer_start_ap(void);
 void lapic_timer_stop(void);
 void lapic_timer_handler(void);
 uint32_t lapic_get_ticks(void);

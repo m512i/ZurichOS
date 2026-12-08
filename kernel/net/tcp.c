@@ -88,7 +88,12 @@ static void tcp_send_packet(tcp_conn_t *conn, uint8_t flags, const void *data, u
     hdr->ack_num = htonl(conn->ack);
     hdr->data_offset = (5 << 4);
     hdr->flags = flags;
-    hdr->window = htons(8192);
+    uint16_t window = TCP_RECV_BUF_SIZE;
+    if (conn->recv_buf) {
+        uint32_t free = TCP_RECV_BUF_SIZE - conn->recv_len;
+        window = free > 0xFFFF ? 0xFFFF : (uint16_t)free;
+    }
+    hdr->window = htons(window);
     hdr->checksum = 0;
     hdr->urgent_ptr = 0;
 
@@ -109,9 +114,13 @@ tcp_conn_t *tcp_connect(uint32_t dest_ip, uint16_t dest_port)
     netif_t *netif = net_get_default();
     if (!netif) return NULL;
 
+    static uint16_t next_ephemeral = 49152;
+
     conn->local_ip = netif->ip;
     conn->remote_ip = dest_ip;
-    conn->local_port = 49152 + (dest_port % 16384);
+    conn->local_port = next_ephemeral++;
+    if (next_ephemeral < 49152)
+        next_ephemeral = 49152;
     conn->remote_port = dest_port;
     conn->seq = 1000;  /* Should be random */
     conn->ack = 0;
@@ -177,6 +186,9 @@ int tcp_recv(tcp_conn_t *conn, void *buffer, uint16_t max_len)
     conn->recv_rpos = (conn->recv_rpos + len) % TCP_RECV_BUF_SIZE;
     conn->recv_len -= len;
 
+    if (conn->state == TCP_ESTABLISHED && !conn->remote_closed)
+        tcp_send_packet(conn, TCP_ACK, NULL, 0);
+
     return (int)len;
 }
 
@@ -206,24 +218,6 @@ void tcp_receive(uint32_t src_ip, const void *packet, uint16_t len)
     (void)ntohl(hdr->ack_num);
     uint8_t flags = hdr->flags;
 
-    serial_puts("[TCP] RX: flags=0x");
-    char hx[3];
-    hx[0] = "0123456789ABCDEF"[(flags >> 4) & 0xF];
-    hx[1] = "0123456789ABCDEF"[flags & 0xF];
-    hx[2] = '\0';
-    serial_puts(hx);
-    serial_puts(" src_port=");
-    char pb[6]; int pi = 0; uint16_t pv = src_port;
-    if (pv == 0) pb[pi++] = '0';
-    else { char pt[6]; int pti = 0; while (pv) { pt[pti++] = '0' + pv % 10; pv /= 10; } while (pti) pb[pi++] = pt[--pti]; }
-    pb[pi] = '\0'; serial_puts(pb);
-    serial_puts(" dst_port=");
-    pi = 0; pv = dest_port;
-    if (pv == 0) pb[pi++] = '0';
-    else { char pt[6]; int pti = 0; while (pv) { pt[pti++] = '0' + pv % 10; pv /= 10; } while (pti) pb[pi++] = pt[--pti]; }
-    pb[pi] = '\0'; serial_puts(pb);
-    serial_puts("\n");
-
     tcp_conn_t *conn = tcp_find_conn(src_ip, src_port, dest_port);
 
     if (!conn) {
@@ -238,7 +232,6 @@ void tcp_receive(uint32_t src_ip, const void *packet, uint16_t len)
     }
 
     if (!conn) {
-        serial_puts("[TCP] RX: no matching connection\n");
         return;
     }
 
@@ -277,33 +270,45 @@ void tcp_receive(uint32_t src_ip, const void *packet, uint16_t len)
             uint16_t data_len = len - data_offset;
             const uint8_t *payload = (const uint8_t *)packet + data_offset;
 
-            /* Store received data in ring buffer */
-            if (data_len > 0 && conn->recv_buf) {
-                uint16_t space = TCP_RECV_BUF_SIZE - conn->recv_len;
-                uint16_t to_store = data_len < space ? data_len : space;
-                for (uint16_t i = 0; i < to_store; i++) {
-                    conn->recv_buf[conn->recv_wpos] = payload[i];
-                    conn->recv_wpos = (conn->recv_wpos + 1) % TCP_RECV_BUF_SIZE;
-                }
-                conn->recv_len += to_store;
-                conn->ack = seq + data_len;
-                tcp_send_packet(conn, TCP_ACK, NULL, 0);
+            int32_t ahead = (int32_t)(seq - conn->ack);
 
-                serial_puts("[TCP] Stored ");
-                char sb[12]; int si = 0; uint16_t sv = to_store;
-                if (sv == 0) sb[si++] = '0';
-                else { char st[6]; int sti = 0; while (sv) { st[sti++] = '0' + sv % 10; sv /= 10; } while (sti) sb[si++] = st[--sti]; }
-                sb[si] = '\0'; serial_puts(sb);
-                serial_puts(" bytes (buf=");
-                si = 0; sv = conn->recv_len;
-                if (sv == 0) sb[si++] = '0';
-                else { char st[6]; int sti = 0; while (sv) { st[sti++] = '0' + sv % 10; sv /= 10; } while (sti) sb[si++] = st[--sti]; }
-                sb[si] = '\0'; serial_puts(sb);
-                serial_puts(")\n");
+            if (data_len > 0 && conn->recv_buf) {
+                if (ahead > 0) {
+                    tcp_send_packet(conn, TCP_ACK, NULL, 0);
+                    data_len = 0;
+                } else if (ahead < 0) {
+                    uint32_t skip = conn->ack - seq;
+                    if (skip >= data_len) {
+                        /* Pure retransmit of data we already have. */
+                        tcp_send_packet(conn, TCP_ACK, NULL, 0);
+                        data_len = 0;
+                    } else {
+                        payload += skip;
+                        data_len -= (uint16_t)skip;
+                        seq = conn->ack;
+                        ahead = 0;
+                    }
+                }
+
+                if (data_len > 0) {
+                    uint16_t space = TCP_RECV_BUF_SIZE - conn->recv_len;
+                    uint16_t to_store = data_len < space ? data_len : space;
+                    for (uint16_t i = 0; i < to_store; i++) {
+                        conn->recv_buf[conn->recv_wpos] = payload[i];
+                        conn->recv_wpos = (conn->recv_wpos + 1) % TCP_RECV_BUF_SIZE;
+                    }
+                    conn->recv_len += to_store;
+                    conn->ack = seq + to_store;
+                    tcp_send_packet(conn, TCP_ACK, NULL, 0);
+                }
+            }
+            if (data_len == 0 && (flags & TCP_ACK) && !(flags & TCP_FIN) &&
+                seq == conn->ack) {
+                tcp_send_packet(conn, TCP_ACK, NULL, 0);
             }
 
-            if (flags & TCP_FIN) {
-                conn->ack = seq + data_len + 1;
+            if ((flags & TCP_FIN) && conn->ack == seq + data_len) {
+                conn->ack++;
                 tcp_send_packet(conn, TCP_ACK, NULL, 0);
                 conn->state = TCP_CLOSE_WAIT;
                 conn->remote_closed = 1;

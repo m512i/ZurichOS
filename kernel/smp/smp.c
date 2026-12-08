@@ -91,6 +91,8 @@ uint32_t smp_get_cpu_id(void)
 
 int smp_is_bsp(void)
 {
+    if (!lapic_is_enabled() || cpu_count == 0)
+        return smp_get_cpu_id() == 0;
     return smp_get_current_cpu()->is_bsp;
 }
 
@@ -407,11 +409,7 @@ void ap_entry(void)
     /* Set this CPU's kernel stack in its own TSS */
     gdt_set_kernel_stack_cpu(my_cpu_id, me->kernel_stack_top);
 
-    /* Enable LAPIC timer on this AP (same frequency as BSP) */
-    uint32_t freq = lapic_get_frequency();
-    if (freq > 0) {
-        lapic_timer_init(freq);
-    }
+    lapic_timer_start_ap();
 
     /* Mark CPU as online */
     me->state = CPU_STATE_ONLINE;
@@ -575,14 +573,12 @@ void smp_scheduler_tick(void)
     per_cpu_t *me = smp_get_current_cpu();
     me->total_ticks++;
 
-    /* If the CPU was halted waiting for interrupts, count as idle */
-    if (cpu_in_idle) {
-        me->idle_ticks++;
-    } else {
+    if (me->cpu_id == 0) {
         task_t *cur = task_current();
-        if (!cur || (me->idle_task && cur == me->idle_task)) {
+        if (cpu_in_idle || !cur || (me->idle_task && cur == me->idle_task))
             me->idle_ticks++;
-        }
+    } else {
+        me->idle_ticks++;
     }
 }
 
